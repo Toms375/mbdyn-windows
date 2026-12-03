@@ -1,0 +1,423 @@
+# SPDX-License-Identifier: GPL-2.0-or-later
+#
+# Native Windows build of MBDyn under MSYS2 UCRT64.
+#
+#   workflow_dispatch  build mbdyn_ref (commit, tag or branch; empty: MBDYN_COMMIT). With "nightly" set it
+#                      behaves like the scheduled run (for testing that logic).
+#   schedule           nightly: build MBDyn develop only when its commit has no release yet (prerelease).
+#   pull_request       build MBDyn_COMMIT, never release.
+#
+# The static build ends in a draft release (exe, zip, licences, sources), which a maintainer publishes after
+# testing. The workflow artifacts hold logs and lists only, never mbdyn.exe or the DLLs: those go out only
+# as release assets, together with their licence texts and sources.
+
+name: build
+
+on:
+  workflow_dispatch:
+    inputs:
+      mbdyn_ref:
+        description: "MBDyn commit, tag or branch (empty: the pinned commit MBDYN_COMMIT)"
+        required: false
+        default: ""
+      nightly:
+        description: "Behave like the nightly run (build develop only when it has no release yet)"
+        type: boolean
+        default: false
+  schedule:
+    - cron: "17 2 * * *"
+  pull_request:
+
+concurrency:
+  group: build-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+env:
+  MBDYN_REPO: https://public.gitlab.polimi.it/DAER/mbdyn.git
+  MBDYN_COMMIT: 192cc159596389ff2d811df9a0c418055229578f   # pinned release commit (develop of 09/10/2026)
+
+jobs:
+  resolve:
+    name: Resolve MBDyn commit
+    runs-on: ubuntu-latest
+    outputs:
+      sha: ${{ steps.rev.outputs.sha }}
+      tag: ${{ steps.rev.outputs.tag }}
+      kind: ${{ steps.rev.outputs.kind }}
+      build: ${{ steps.rev.outputs.build }}
+    steps:
+      - id: rev
+        env:
+          EVENT: ${{ github.event_name }}
+          INPUT_REF: ${{ github.event.inputs.mbdyn_ref }}
+          INPUT_NIGHTLY: ${{ github.event.inputs.nightly }}
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          retry() {   # the MBDyn GitLab refuses connections for minutes at a time
+              local i
+              for i in $(seq 1 20); do "$@" && return 0; echo "attempt $i of 20 failed: $*" >&2; sleep 15; done
+              return 1
+          }
+          NIGHTLY=no
+          case "$EVENT" in
+              pull_request) REF=$MBDYN_COMMIT; KIND=none ;;
+              schedule)     REF=develop; KIND=prerelease; NIGHTLY=yes ;;
+              *)            if [ "$INPUT_NIGHTLY" = true ]; then REF=develop; KIND=prerelease; NIGHTLY=yes
+                            else REF=${INPUT_REF:-$MBDYN_COMMIT}; KIND=auto; fi ;;
+          esac
+
+          if [[ $REF =~ ^[0-9a-f]{40}$ ]]; then
+              SHA=$REF
+          else
+              REFS=$(retry git ls-remote "$MBDYN_REPO")
+              SHA=$(awk -v h="refs/heads/$REF" -v t="refs/tags/$REF" -v p="refs/tags/$REF^{}" '
+                      $2 == h { head = $1 } $2 == p { peeled = $1 } $2 == t { tag = $1 }
+                      END { print (head != "" ? head : (peeled != "" ? peeled : tag)) }' <<< "$REFS")
+              if [ -z "$SHA" ] && [[ $REF =~ ^[0-9a-f]{7,39}$ ]]; then   # abbreviated commit
+                  retry git clone -q --filter=blob:none --no-checkout "$MBDYN_REPO" meta
+                  SHA=$(git -C meta rev-parse --verify "$REF^{commit}")
+              fi
+          fi
+          [[ ${SHA:-} =~ ^[0-9a-f]{40}$ ]] || { echo "MBDyn: no commit for '$REF'"; exit 1; }
+
+          if [ "$KIND" = auto ]; then
+              if [ "$SHA" = "$MBDYN_COMMIT" ]; then KIND=release; else KIND=prerelease; fi
+          fi
+          SHORT=${SHA:0:8}
+          TAG="mbdyn-$SHORT-$(date -u +%Y%m%d)"
+
+          BUILD=true
+          if [ "$NIGHTLY" = yes ]; then
+              if gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' \
+                      | grep -q "^mbdyn-$SHORT-"; then
+                  BUILD=false
+              fi
+          fi
+
+          echo "MBDyn: ref '$REF' = $SHA; tag $TAG; kind $KIND; build $BUILD"
+          {
+              echo "sha=$SHA"
+              echo "tag=$TAG"
+              echo "kind=$KIND"
+              echo "build=$BUILD"
+          } >> "$GITHUB_OUTPUT"
+          {
+              echo "### MBDyn commit"
+              echo "- ref: \`$REF\` = [\`$SHORT\`](${MBDYN_REPO%.git}/-/commit/$SHA)"
+              echo "- tag: \`$TAG\`, kind: $KIND"
+              if [ "$BUILD" = true ]; then echo "- build: yes"
+              else echo "- build: **no**, a release of \`$SHORT\` exists already"; fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  test-scripts:
+    name: Test the scripts
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: mbdyn-build.sh and collect-dlls.sh against stubs
+        run: bash tests/test-scripts.sh
+      - name: smoke-test.ps1 parses
+        shell: pwsh
+        run: |
+          $errors = $null
+          $null = [System.Management.Automation.Language.Parser]::ParseFile(
+              "$PWD/scripts/smoke-test.ps1", [ref]$null, [ref]$errors)
+          if ($errors) { $errors | ForEach-Object { Write-Host $_.ToString() }; exit 1 }
+
+  build:
+    # Two builds of the same commit, patches and solver settings: dynamic (DLLs beside the exe, the
+    # reference) and static (one exe that needs Windows system DLLs only). One failing does not stop the
+    # other (fail-fast: false).
+    name: Build ${{ matrix.linkage }} (MSYS2 UCRT64)
+    needs: [resolve, test-scripts]
+    if: needs.resolve.outputs.build == 'true'
+    strategy:
+      fail-fast: false
+      matrix:
+        linkage: [dynamic, static]
+    runs-on: windows-latest
+    timeout-minutes: 240
+    permissions:
+      contents: write     # the static build creates the draft release
+    defaults:
+      run:
+        shell: msys2 {0}
+    env:
+      SHA: ${{ needs.resolve.outputs.sha }}
+      TAG: ${{ needs.resolve.outputs.tag }}
+      KIND: ${{ needs.resolve.outputs.kind }}
+      LINKAGE: ${{ matrix.linkage }}
+      BUILD: build-${{ matrix.linkage }}
+      NAME: mbdyn-windows-x64-${{ needs.resolve.outputs.tag }}-${{ matrix.linkage }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Set up MSYS2 UCRT64
+        uses: msys2/setup-msys2@v2
+        with:
+          msystem: UCRT64
+          update: true
+          install: >-
+            git
+            make
+            zip
+            unzip
+            curl
+            mingw-w64-ucrt-x86_64-toolchain
+            mingw-w64-ucrt-x86_64-gcc-fortran
+            mingw-w64-ucrt-x86_64-autotools
+            mingw-w64-ucrt-x86_64-openblas
+            mingw-w64-ucrt-x86_64-lapack
+            mingw-w64-ucrt-x86_64-cmake
+            mingw-w64-ucrt-x86_64-ninja
+          # not mingw-w64-ucrt-x86_64-suitesparse: it brings CHOLMOD (Apache-2.0 headers); SuiteSparse is
+          # built from source without it in the step "SuiteSparse from source"
+
+      - name: Package versions
+        run: pacman -Q | tee pacman-Q.txt
+
+      # The MBDyn GitLab refuses connections for minutes at a time: the checkout is cached per commit, so
+      # it is fetched once; later builds of the same commit do not need the GitLab.
+      - name: Restore MBDyn source from the cache
+        id: src
+        uses: actions/cache/restore@v6
+        with:
+          path: mbdyn-src
+          key: mbdyn-src-${{ needs.resolve.outputs.sha }}
+
+      - name: Fetch MBDyn source at the exact commit
+        if: steps.src.outputs.cache-hit != 'true'
+        run: |
+          git init -q mbdyn-src
+          # two symlinks in the source (manual/, tests/; neither is built) become small text files
+          git -C mbdyn-src config core.symlinks false
+          ok=no
+          for i in $(seq 1 20); do
+              if git -C mbdyn-src fetch -q --depth 1 "$MBDYN_REPO" "$SHA"; then ok=yes; break; fi
+              echo "fetch attempt $i of 20 failed" >&2; sleep 15
+          done
+          [ "$ok" = yes ] || { echo "MBDyn GitLab unreachable after 20 attempts" >&2; exit 1; }
+          git -C mbdyn-src checkout -q FETCH_HEAD
+
+      - name: Save MBDyn source to the cache
+        if: steps.src.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v6
+        with:
+          path: mbdyn-src
+          key: mbdyn-src-${{ needs.resolve.outputs.sha }}
+
+      - name: Check MBDyn source
+        run: |
+          test "$(git -C mbdyn-src rev-parse HEAD)" = "$SHA"
+          test -z "$(git -C mbdyn-src status --porcelain)"   # the tree is exactly the commit
+          echo "MBDyn source: $SHA (from the cache: ${{ steps.src.outputs.cache-hit == 'true' }})"
+
+      - name: Apply patches
+        run: |
+          mkdir -p "$BUILD"
+          for p in patches/*.patch; do
+              echo "applying $p"
+              git -C mbdyn-src apply --verbose "../$p"
+          done
+          {
+              echo "patches applied to MBDyn $SHA:"
+              sha256sum patches/*.patch | sed 's/^/  /'
+              echo
+              git -C mbdyn-src diff --stat
+          } | tee "$BUILD/patches-applied.txt"
+
+      - name: Bootstrap
+        run: |
+          cd mbdyn-src
+          sh bootstrap.sh > "../$BUILD/bootstrap.log" 2>&1 || { tail -n 40 "../$BUILD/bootstrap.log"; exit 1; }
+          test -x configure
+
+      # SuiteSparse_config, AMD, COLAMD, BTF, KLU and UMFPACK from the upstream source (pinned SHA256),
+      # without CHOLMOD, installed into /ucrt64; the script fails if CHOLMOD gets in (docs/DECISIONS.md).
+      - name: SuiteSparse from source (without CHOLMOD)
+        run: |
+          scripts/build-suitesparse.sh --work ss-build ||
+              { cp ss-build/*.log "$BUILD/" 2>/dev/null || true; exit 1; }
+          cp ss-build/cmake.log "$BUILD/suitesparse-cmake.log"
+          cp ss-build/build.log "$BUILD/suitesparse-build.log"
+          cp ss-build/suitesparse-info.txt ss-build/install-manifest.txt "$BUILD/"
+
+      - name: Static archives on the runner
+        if: matrix.linkage == 'static'
+        run: |
+          {
+              echo "archives the static link can use (gcc -print-file-name; a bare name means: not found):"
+              for l in openblas umfpack klu amd colamd btf suitesparseconfig \
+                       gfortran quadmath gomp winpthread stdc++ gcc; do
+                  printf '  %-24s %s\n' "lib$l.a" "$(gcc -print-file-name=lib$l.a)"
+              done
+              echo
+              echo "dllimport / static switches in SuiteSparse_config.h:"
+              grep -n -i -E 'dllimport|dllexport|_STATIC|_DLL' /ucrt64/include/suitesparse/SuiteSparse_config.h \
+                  | head -n 20 | sed 's/^/  /' || true
+          } | tee "$BUILD/static-archives.txt"
+
+      - name: Configure and make
+        run: scripts/mbdyn-build.sh --src mbdyn-src --build "$BUILD" --linkage "$LINKAGE"
+
+      - name: PE imports of the exe
+        run: |
+          flag=; [ "$LINKAGE" = static ] && flag=--static
+          scripts/check-imports.sh $flag "$(cat "$BUILD/mbdyn-exe.txt")" "$BUILD/imports.txt"
+          objdump -p "$(cat "$BUILD/mbdyn-exe.txt")" > "$BUILD/objdump-p.txt"   # raw, for reading by hand
+
+      - name: Archives linked in (linker map)
+        run: scripts/linked-archives.sh "$BUILD/mbdyn.map" "$BUILD/archives.txt"
+
+      - name: Program folder
+        run: |
+          flag=; [ "$LINKAGE" = static ] && flag=--expect-none
+          scripts/collect-dlls.sh $flag "$(cat "$BUILD/mbdyn-exe.txt")" "dist/$NAME" "$BUILD/dll-list.txt"
+          {
+              echo "linkage: $LINKAGE"
+              echo "files in the program folder: $(ls "dist/$NAME" | tr '\n' ' ')"
+              echo "mbdyn.exe size: $(stat -c %s "dist/$NAME/mbdyn.exe") bytes"
+              echo "mbdyn.exe sha256: $(sha256sum "dist/$NAME/mbdyn.exe" | cut -d' ' -f1)"
+          } | tee "$BUILD/exe-info.txt"
+
+      - name: Smoke test in plain PowerShell
+        shell: powershell
+        run: |
+          & "$env:GITHUB_WORKSPACE\scripts\smoke-test.ps1" `
+              -Exe "$env:GITHUB_WORKSPACE\dist\$env:NAME\mbdyn.exe" `
+              -OutDir "$env:GITHUB_WORKSPACE\smoke-out" `
+              -Unavailable 'y12' `
+              -BuildInfo "$env:GITHUB_WORKSPACE\$env:BUILD\smoke-info.txt"
+          exit $LASTEXITCODE
+
+      # The release is made from exactly the exe the smoke test ran, by the static build. Licences and
+      # sources follow the linker map of this build. Always a draft: a maintainer publishes it.
+      - name: Release files (licences and sources from the linker map)
+        if: matrix.linkage == 'static' && needs.resolve.outputs.kind != 'none'
+        env:
+          MBDYN_LOCAL_BUILD: ss-build/suitesparse.local
+        run: scripts/make-release.sh "dist/$NAME/mbdyn.exe" "$BUILD" "$TAG" mbdyn-src release-out
+
+      - name: Draft release
+        if: matrix.linkage == 'static' && needs.resolve.outputs.kind != 'none'
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release-out
+          # (the API's "release by tag" does not return drafts, so look in the list)
+          state=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,isDraft \
+                      --jq ".[] | select(.tagName == \"$TAG\") | .isDraft" | head -n 1)
+          case "${state:-none}" in
+              true)  echo "a draft $TAG exists: replacing it"
+                     gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes ;;
+              false) echo "release $TAG is published already; not touching it" >&2; exit 1 ;;
+          esac
+          flags=(--draft)
+          [ "$KIND" = prerelease ] && flags+=(--prerelease)
+          short=${TAG#mbdyn-}
+          # The release creates tag TAG at GITHUB_SHA. When .github/workflows on the default branch changed
+          # during this run, GitHub wants the "workflows" permission for that tag, which GITHUB_TOKEN never
+          # has: HTTP 403 "Resource not accessible by integration" (docs/DECISIONS.md, Releases).
+          url=$(gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" --target "$GITHUB_SHA" \
+              --title "MBDyn ${short%-*} for Windows x64 (${short#*-})" --notes-file release-notes.md \
+              $(ls | grep -v '^release-notes\.md$') | tail -n 1) || {
+              echo "::error::creating the draft release failed. If the workflow files on the default branch" \
+                   "changed while this run was going (HTTP 403), start the build again from the current branch."
+              exit 1
+          }
+          echo "draft release: $url"
+          {
+              echo "### Draft release ($KIND): $url"
+              echo '```'; cat SHA256SUMS.txt; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Summary
+        if: always()
+        run: |
+          {
+              echo "### Build of \`${SHA:0:8}\`, $LINKAGE"
+              for f in exe-info.txt link-info.txt imports.txt smoke-out/smoke-summary.txt archives.txt \
+                       configure-info.txt suitesparse-info.txt static-archives.txt patches-applied.txt; do
+                  case "$f" in smoke-out/*) p=$f ;; *) p=$BUILD/$f ;; esac
+                  [ -f "$p" ] || continue
+                  echo; echo "\`$p\`"; echo '```'; head -n 80 "$p"; echo '```'
+              done
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Logs and lists (no binaries; those go out only with the release)
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-logs-${{ needs.resolve.outputs.tag }}-${{ matrix.linkage }}
+          retention-days: 14
+          if-no-files-found: warn
+          path: |
+            pacman-Q.txt
+            ${{ env.BUILD }}/*.txt
+            ${{ env.BUILD }}/*.log
+            ${{ env.BUILD }}/mbdyn.map
+            ${{ env.BUILD }}/config.log
+            ${{ env.BUILD }}/include/mbconfig.h
+            smoke-out/*.txt
+            smoke-out/*.out
+            release-out/*.md
+            release-out/SHA256SUMS.txt
+
+  compare:
+    # The static exe must give the same results as the dynamic reference (same commit, patches, model).
+    name: Compare static with dynamic
+    needs: [resolve, build]
+    if: always() && needs.resolve.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: build-logs-${{ needs.resolve.outputs.tag }}-*
+          path: logs
+      - name: Compare the smoke-test results
+        env:
+          TAG: ${{ needs.resolve.outputs.tag }}
+        run: |
+          set -euo pipefail
+          d=logs/build-logs-$TAG-dynamic/smoke-out/smoke-summary.txt
+          s=logs/build-logs-$TAG-static/smoke-out/smoke-summary.txt
+          for f in "$d" "$s"; do
+              [ -f "$f" ] || { echo "missing: $f (that build did not get to the smoke test)"; exit 1; }
+          done
+          status=0
+          python3 - "$d" "$s" > compare.txt <<'PY' || status=$?
+          import sys, re
+          def ends(path):
+              out = {}
+              for line in open(path):
+                  m = re.match(r'^  PASS  (.+?) +max \|r - 1\| = (\S+) m, end \(([^)]*)\)$', line.rstrip())
+                  if m:
+                      out[m.group(1)] = [float(v) for v in m.group(3).split(',')]
+              return out
+          dyn, sta = ends(sys.argv[1]), ends(sys.argv[2])
+          worst = 0.0
+          for solver in sorted(set(dyn) | set(sta)):
+              if solver not in dyn or solver not in sta:
+                  print(f"{solver:15s} missing in {'dynamic' if solver not in dyn else 'static'}")
+                  worst = float('inf')
+                  continue
+              d = max(abs(a - b) for a, b in zip(dyn[solver], sta[solver]))
+              worst = max(worst, d)
+              print(f"{solver:15s} max |static - dynamic| = {d:.3e} m")
+          if not dyn:
+              worst = float('inf')
+          print(f"worst: {worst:.3e} m (tolerance 1e-6; the printed positions have 9 decimals)")
+          sys.exit(0 if worst <= 1e-6 else 1)
+          PY
+          cat compare.txt
+          {
+              echo "### Static versus dynamic (end position of node 2)"
+              echo '```'; cat compare.txt; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit $status

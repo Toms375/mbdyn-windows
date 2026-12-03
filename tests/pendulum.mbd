@@ -1,0 +1,65 @@
+# pendulum.mbd - smoke test of the Windows build: a pendulum on a revolute hinge, 1 degree of freedom.
+# A point mass of 1 kg at 1 m from the hinge (the origin) swings under gravity in the x-y plane.
+# scripts/smoke-test.ps1 fills in the linear solver placeholder with each solver in turn and checks that
+# the distance from node 2 to the origin stays 1 m and that all solvers give the same end position.
+
+begin: data;
+    problem: initial value;                               # problem type
+end: data;
+
+begin: initial value;
+    initial time: 0.;                                     # initial time [s]
+    final time: 1.;                                       # final time [s]
+    time step: 1.e-3;                                     # time step [s]
+    max iterations: 20;                                   # max iterations
+    tolerance: 1.e-6;                                     # tolerance
+    linear solver: @SOLVER@;                              # linear solver (set by smoke-test.ps1)
+end: initial value;
+
+begin: control data;
+    structural nodes: 2;                                  # structural nodes
+    rigid bodies: 1;                                      # rigid bodies
+    joints: 2;                                            # joints
+    gravity;                                              # gravity
+    output precision: 16;                                 # output precision (default 6 is too coarse)
+end: control data;
+
+begin: nodes;
+    structural: 1,                                        # node label (ground)
+        static,                                           # node type
+        null,                                             # absolute position
+        eye,                                              # absolute orientation matrix
+        null,                                             # absolute velocity
+        null;                                             # absolute angular velocity
+    structural: 2,                                        # node label (pendulum mass)
+        dynamic,                                          # node type
+        1., 0., 0.,                                       # absolute position [m]
+        eye,                                              # absolute orientation matrix
+        null,                                             # absolute velocity
+        null;                                             # absolute angular velocity
+end: nodes;
+
+begin: elements;
+    joint: 1,                                             # joint label
+        clamp,                                            # joint type
+        1,                                                # node label
+        node,                                             # absolute position
+        node;                                             # absolute orientation
+    body: 2,                                              # body label
+        2,                                                # node label
+        1.,                                               # mass [kg]
+        null,                                             # relative center of mass
+        diag, 1.e-3, 1.e-3, 1.e-3;                        # inertia matrix [kg m^2]
+    joint: 2,                                             # joint label
+        revolute hinge,                                   # joint type
+        1,                                                # node 1
+        null,                                             # relative offset 1
+        hinge, eye,                                       # relative orientation matrix 1 (axis 3 = global z)
+        2,                                                # node 2
+        -1., 0., 0.,                                      # relative offset 2 (hinge at the origin)
+        hinge, eye;                                       # relative orientation matrix 2
+    gravity:                                              # gravity
+        uniform,                                          # gravity model
+        0., -1., 0.,                                      # direction
+        const, 9.81;                                      # magnitude [m/s^2]
+end: elements;

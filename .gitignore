@@ -1,0 +1,11 @@
+# build tree, collected program folder and release assets
+build/
+dist/
+*.zip
+*.tar.gz
+
+# MBDyn source checked out by the scripts (never committed: the source ships as a release asset)
+mbdyn-src/
+
+# smoke-test output
+smoke-out/

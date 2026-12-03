@@ -1,0 +1,9 @@
+# Licence points that scripts/collect-licenses.sh would reject, accepted after review.
+# One line per point, tab-separated: component, licence, status, reason.
+#   component  as collect-licenses.sh names it (e.g. SuiteSparse/CHOLMOD/Include/License.txt)
+#   licence    as collect-licenses.sh classifies it (e.g. Apache-2.0)
+#   status     APPROVED (by the maintainer, with date) or PROPOSED (not yet decided)
+# A release that relies on a PROPOSED point may only be a draft (scripts/make-release.sh enforces this).
+#
+# (empty: nothing needs a decision. SuiteSparse is built without CHOLMOD, whose Apache-2.0 headers were
+# the only such point; see docs/DECISIONS.md)

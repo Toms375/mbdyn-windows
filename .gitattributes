@@ -1,0 +1,11 @@
+# The Windows runner checks out with core.autocrlf=true; MSYS2 bash cannot run scripts with CRLF.
+# Keep every text file LF in the repository and in the working tree.
+* text=auto eol=lf
+
+*.sh     text eol=lf
+*.ps1    text eol=lf
+*.mbd    text eol=lf
+*.yml    text eol=lf
+*.md     text eol=lf
+*.patch  text eol=lf
+*.tex    text eol=lf

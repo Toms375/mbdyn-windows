@@ -1,0 +1,140 @@
+# Build decisions
+
+Why this build is made the way it is. The scripts and `.github/workflows/build.yml` are the authority on
+*how*; this page records *why*, and what was measured to support it.
+
+## MBDyn commit
+
+- The normal release builds the pinned commit **`192cc159596389ff2d811df9a0c418055229578f`** (MBDyn
+  `develop` of 09/10/2026, `MBDYN_COMMIT` in the workflow). "Latest release" is therefore always that
+  build.
+- The nightly check builds MBDyn `develop` only when its commit has no release yet, and publishes it as a
+  **prerelease**.
+- The MBDyn GitLab refuses connections for minutes at a time, from the GitHub runners too. The workflow
+  tries 20 times and caches the checkout per commit, so a commit is fetched once.
+
+## What is built in
+
+| Solver | From | Licence |
+|---|---|---|
+| `naive, colamd` | MBDyn itself | GPL-2.0-only |
+| `umfpack` | SuiteSparse 7.14.1, built from source | GPL-2.0-or-later |
+| `klu` | SuiteSparse 7.14.1, built from source | LGPL-2.1-or-later |
+
+BLAS and LAPACK come from OpenBLAS (MSYS2). Every configure option is set explicitly in
+`scripts/mbdyn-build.sh`, so nothing is built in just because it is installed on the runner; the script
+checks `mbconfig.h` afterwards (UMFPACK, KLU, LAPACK present; PARDISO, Y12 absent).
+
+`mbdyn.exe -H` prints the symbol table, not the solvers. `BUILD-INFO.txt` of a release therefore has one
+machine-readable line, written only for the solvers that passed the smoke test, in the form MBDyn reads
+after `linear solver:`:
+
+```
+LINEAR_SOLVERS: naive, colamd; umfpack; klu
+```
+
+A solver that is not built in stops the run (`... solver not available; requested at line ...`, exit code
+1); MBDyn never falls back to another solver silently.
+
+## What is left out, and why
+
+### CHOLMOD (and CAMD, CCOLAMD)
+
+CHOLMOD's public headers (`cholmod.h` and three more) are Apache-2.0. MBDyn is GPL-2.0-only (888 of its
+source files say "version 2 of the License", without "or any later version"), and the FSF regards
+Apache-2.0 as incompatible with version 2 of the GPL. MSYS2's `suitesparse` package builds UMFPACK and KLU
+with CHOLMOD, so it is not used.
+
+`scripts/build-suitesparse.sh` builds SuiteSparse 7.14.1 from the upstream tarball (pinned by SHA256) with
+the official switches `UMFPACK_USE_CHOLMOD=OFF` and `KLU_USE_CHOLMOD=OFF`, and only the projects
+SuiteSparse_config, AMD, COLAMD, BTF, KLU and UMFPACK. Nothing is lost:
+
+- UMFPACK needs CHOLMOD only for the orderings `CHOLMOD`, `METIS` and `BEST`. Its default ordering is AMD
+  with or without CHOLMOD, and MBDyn sets no ordering.
+- KLU needs CHOLMOD only for the separate `klu_cholmod` user ordering, which MBDyn does not use.
+- MBDyn uses CHOLMOD itself only for SuiteSparseQR, which is not built (`--with-suitesparseqr=no`).
+
+Measured: the build without CHOLMOD gives the same pendulum end position, to all 9 printed decimals, as the
+earlier build with it. The only Apache-2.0 file in the six projects built is a CMake helper of the build
+(`SuiteSparse__thread.cmake`), which is not compiled into the exe.
+
+The build stops if CHOLMOD gets in anyway: `build-suitesparse.sh` checks the CMake output, the install
+manifest and the undefined symbols of `libumfpack.a` and `libklu.a`; `linked-archives.sh` fails on any
+`libcholmod` in the linker map.
+
+### Y12
+
+MBDyn's `configure.ac` has two Y12 blocks. The second one enables Y12 whenever a Fortran compiler is
+found, ignoring `--with-y12=no`. `patches/0001-configure-honour-with-y12-no.patch` makes it honour the
+option. Y12 is left out because:
+
+- it was not among the solvers this build promises and tests;
+- the bundled Y12M (`libraries/liby12/` in the MBDyn source) states "no copyright or license";
+- UMFPACK and KLU cover its use.
+
+The smoke test checks that `linear solver: y12;` is refused.
+
+### Other
+
+| Left out | Why |
+|---|---|
+| `pardiso` | the Intel MKL version; its licence cannot be combined with the GPL |
+| MPI and the Schur solver | not needed for a desktop build |
+| runtime loading of modules | every module that is built is linked in |
+| `utils/` socket tools | they need Unix sockets; `make -k` fails on them, which does not affect `mbdyn.exe` |
+| Python, Octave and NetCDF output | not needed |
+
+## One static exe
+
+`mbdyn.exe` is linked statically: libtool's `-all-static -fopenmp` on the final link of `mbdyn.exe` only.
+Without `-fopenmp` that link misses the OpenMP symbols of `libopenblas.a`. The result imports only Windows
+system DLLs (the UCRT API sets `api-ms-win-crt-*`, `KERNEL32.dll`, `WS2_32.dll`); `check-imports.sh`
+enforces that.
+
+Every run also builds the same source dynamically, as a reference. The `compare` job requires the static
+and the dynamic exe to give the same results (tolerance 1e-6 m; they agree exactly).
+
+## Smoke test
+
+`scripts/smoke-test.ps1` runs `tests/pendulum.mbd` in plain PowerShell, with a PATH that has only the exe's
+folder and Windows' folders, with each solver. It requires:
+
+- MBDyn's line `Creating scalar solver with <Solver> linear solver`, so a run passes only with the solver
+  asked for;
+- the pendulum length 1 m to 1e-6 m over the whole run, which is why the model sets `output precision: 16`
+  (MBDyn's default of 6 digits is too coarse for that check);
+- all solvers to agree;
+- every left-out solver (`y12`) to be refused.
+
+## Licences
+
+- **MBDyn** is GPL-2.0-only. The scripts in this repository are GPL-2.0-or-later, which is compatible.
+- **The licence check fails the build** instead of only reporting. It judges every component the linker
+  put in, from the linker map, by its own licence, not by its package. It fails on a component that is
+  only under GPL-3.0 or LGPL-3.0 (unless it carries the GCC Runtime Library Exception, as libgcc,
+  libstdc++, libgfortran and libgomp do), and on Apache-2.0 and other licences known to be incompatible
+  with GPL-2.0-only.
+- A point that needs a human decision goes into `licenses/accepted.txt`. While it is `PROPOSED`,
+  `make-release.sh` marks the release draft-only. The file is empty: nothing needs a decision.
+- **Every release carries the corresponding source** as assets of the same release: the MBDyn source at
+  the commit, this repository at the commit of the build (scripts and patch), the SuiteSparse tarball,
+  and the MSYS2 source package of every other library linked in.
+
+## Releases
+
+- Every build ends as a **draft** release, made from exactly the exe the smoke test ran (`make-release.sh`
+  checks it byte for byte). A maintainer publishes it after running it on a clean Windows installation
+  (Windows Sandbox).
+- **Do not push a change to `.github/workflows/` while a release build runs.** Creating the release
+  creates its tag at the commit of the run. When that commit's workflow files differ from those on the
+  default branch, GitHub wants the `workflows` permission, which `GITHUB_TOKEN` never has: HTTP 403
+  "Resource not accessible by integration". Start the build again from the current branch.
+- GitHub disables scheduled workflows in a public repository after 60 days without activity; the nightly
+  check then stops until it is re-enabled in the Actions tab.
+
+## Open
+
+- The *Draft release* step replaces an earlier draft of the same tag by finding it in the release list.
+  Whether `GITHUB_TOKEN` sees drafts in that list is not confirmed; until it is, delete an old draft of the
+  same tag by hand before building that tag again.
+- ccache, to shorten the build (about 25 minutes now).

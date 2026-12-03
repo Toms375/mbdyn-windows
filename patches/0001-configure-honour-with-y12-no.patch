@@ -1,0 +1,28 @@
+From: mbdyn-windows
+Subject: configure: honour --with-y12=no in the second Y12 block
+
+MBDyn's configure.ac has two Y12 blocks. The first ("Check for Y12") honours --with-y12; the second,
+after the STRUMPACK check, enabled Y12 (USE_Y12, liby12) whenever a Fortran compiler was found, so
+--with-y12=no had no effect. This makes the second block skip Y12 when it is turned off.
+
+Against MBDyn 192cc159596389ff2d811df9a0c418055229578f (configure.ac identical at 18e6873b8).
+Apply in the MBDyn source with: git apply <this file>   (before bootstrap.sh)
+
+SPDX-License-Identifier: GPL-2.0-only (a change to MBDyn's configure.ac)
+---
+--- a/configure.ac
++++ b/configure.ac
+@@ -2782,11 +2782,12 @@
+ fi
+ 
+ AC_LANG([C])
++dnl honour --with-y12=no here too (this block used to enable Y12 whenever Fortran was found)
+ if test "$have_fc_f77" = "no" ; then
+         if test $ol_with_y12 = yes ; then
+                 AC_MSG_ERROR([Y12 sparse LU library needs Fortran compiler])
+         fi
+-else
++elif test $ol_with_y12 != no ; then
+         ol_link_y12=yes
+         AC_DEFINE(USE_Y12,1,[define to use Y12 sparse LU library])
+         Y12_LIBS="${top_builddir}/libraries/liby12/liby12.la -lm"

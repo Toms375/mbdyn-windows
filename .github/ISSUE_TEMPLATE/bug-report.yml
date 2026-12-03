@@ -1,0 +1,50 @@
+name: Problem with a release
+description: mbdyn.exe does not start, a solver is missing, a release file is wrong, ...
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        This form is for problems with **this Windows build**. Questions about MBDyn itself, its input
+        language or its results belong to the [MBDyn project](https://www.mbdyn.org/).
+  - type: input
+    id: release
+    attributes:
+      label: Release tag
+      description: From the release page or `README.txt` in the zip.
+      placeholder: mbdyn-192cc159-20261202
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      description: "In PowerShell: `[System.Environment]::OSVersion.VersionString`"
+      placeholder: Microsoft Windows NT 10.0.26100.0
+    validations:
+      required: true
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: The command you ran, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: output
+    attributes:
+      label: Output
+      description: The full output of mbdyn.exe (it is formatted as text automatically).
+      render: text
+  - type: textarea
+    id: model
+    attributes:
+      label: Model
+      description: If possible a small `.mbd` model that shows the problem (paste it or attach it).
+  - type: checkboxes
+    id: checks
+    attributes:
+      label: Checks
+      options:
+        - label: The SHA256 of my `mbdyn.exe` matches `SHA256SUMS.txt` of the release.
+        - label: I looked for an existing issue about this.

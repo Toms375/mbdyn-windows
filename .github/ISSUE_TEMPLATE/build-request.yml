@@ -1,0 +1,17 @@
+name: Build request or improvement
+description: Ask for a build of another MBDyn commit, a solver or module, or a change to the build.
+labels: [enhancement]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What would you like
+      description: For another MBDyn version, give the commit, tag or branch on the MBDyn GitLab.
+    validations:
+      required: true
+  - type: textarea
+    id: why
+    attributes:
+      label: Why
+      description: What you need it for. A solver or library can only be added if its licence can be
+        combined with MBDyn's GPL-2.0-only.
