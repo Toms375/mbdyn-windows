@@ -16,9 +16,6 @@ published with its licences and the complete corresponding source.
 - **Reproducible.** Every release names the exact MBDyn commit, the patch, the compiler and every library
   version, and carries the sources of all of them.
 
-> **Status:** the first stable release is in its final test. Until it is published the download link
-> below does not work yet.
-
 ## Contents
 
 - [Download](#download)

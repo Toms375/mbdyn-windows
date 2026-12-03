@@ -6,7 +6,7 @@ go to the [MBDyn project](https://public.gitlab.polimi.it/DAER/mbdyn).
 ## Reporting a problem
 
 Use the [issue forms](https://github.com/Toms375/mbdyn-windows/issues/new/choose). For a problem with a
-release, please give the release tag (e.g. `mbdyn-192cc159-20261202`), your Windows version, the command
+release, please give the release tag (e.g. `mbdyn-192cc159-20261203`), your Windows version, the command
 you ran and its full output, and if possible a small `.mbd` model that shows it. First check whether the
 same model behaves the same way with an MBDyn build on Linux: if it does, the problem is in MBDyn and
 belongs upstream.
