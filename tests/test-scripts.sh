@@ -274,6 +274,11 @@ mingw-w64-ucrt-x86_64-libgfortran|16.2.0-7|mingw-w64-gcc|spdx:GPL-3.0-or-later W
 mingw-w64-ucrt-x86_64-openblas|0.3.34-1|mingw-w64-openblas|spdx:BSD-3-Clause|https://openblas|lib/libopenblas.a share/licenses/OpenBLAS/LICENSE share/licenses/OpenBLAS/LICENSE-lapack
 mingw-w64-ucrt-x86_64-badlib|1.0-1|mingw-w64-badlib|spdx:GPL-3.0-only|https://bad|lib/libbad.a share/licenses/badlib/COPYING
 mingw-w64-ucrt-x86_64-nolic|1.0-1|mingw-w64-nolic|spdx:MIT|https://nolic|lib/libnolic.a
+mingw-w64-ucrt-x86_64-oddlib|1.0-1|mingw-w64-oddlib|spdx:LicenseRef-Custom|https://odd|lib/liboddlib.a share/licenses/oddlib/LICENSE
+mingw-w64-ucrt-x86_64-oldlib|1.0-1|mingw-w64-oldlib|custom|https://old|lib/liboldlib.a share/licenses/oldlib/LICENSE
+mingw-w64-ucrt-x86_64-orlib|1.0-1|mingw-w64-orlib|spdx:LGPL-3.0-or-later OR GPL-2.0-or-later|https://or|lib/liborlib.a share/licenses/orlib/COPYING
+mingw-w64-ucrt-x86_64-dual|1.0-1|mingw-w64-dual|spdx:(MIT OR Apache-2.0) AND ZPL-2.1|https://dual|lib/libdual.a share/licenses/dual/COPYING
+mingw-w64-ucrt-x86_64-apache|1.0-1|mingw-w64-apache|spdx:Apache-2.0 OR LicenseRef-Other|https://ap|lib/libapache.a share/licenses/apache/LICENSE
 EOF
 while IFS='|' read -r name ver base lic url files; do
     mkdir -p "$L/db/$name-$ver"
@@ -355,6 +360,23 @@ expect "licences: CHOLMOD/Include Apache without approval" 1 'SuiteSparse/CHOLMO
 expect "licences: PROPOSED point passes, marked" 0 'PROPOSED test' lic "$L/good.txt" "$L/proposed.txt"
 expect "licences: GPL-3.0-only package" 1 'badlib: GPL-3.0-only' lic "$L/bad.txt" "$L/accepted.txt"
 expect "licences: package without licence text" 1 'nolic.* installs no licence text' lic "$L/nolic.txt" "$L/accepted.txt"
+
+# only licences on the list pass; anything else needs a review in accepted.txt
+archives $GOOD liboddlib.a > "$L/odd.txt"
+expect "licences: unknown licence needs a review" 1 'oddlib: LicenseRef-Custom \(not on the list of known licences' \
+    lic "$L/odd.txt" "$L/accepted.txt"
+{ cat "$L/accepted.txt"; printf 'oddlib\tLicenseRef-Custom\tAPPROVED test\treviewed\n'; } > "$L/acc-odd.txt"
+expect "licences: unknown licence accepted after review" 0 'oddlib \(LicenseRef-Custom\) - APPROVED test' \
+    lic "$L/odd.txt" "$L/acc-odd.txt"
+archives $GOOD liboldlib.a > "$L/old.txt"
+expect "licences: licence field without SPDX needs a review" 1 'oldlib: custom \(not on the list' \
+    lic "$L/old.txt" "$L/accepted.txt"
+archives $GOOD liborlib.a libdual.a > "$L/or.txt"
+expect "licences: OR with a GPL-2.0-compatible choice, ZPL-2.1" 0 'none conflicts with GPL-2.0-only' \
+    lic "$L/or.txt" "$L/accepted.txt"
+archives $GOOD libapache.a > "$L/apache.txt"
+expect "licences: OR without a compatible choice" 1 'apache: Apache-2.0 OR LicenseRef-Other$' \
+    lic "$L/apache.txt" "$L/accepted.txt"
 
 # SuiteSparse 7.14 nests CHOLMOD's module sections, indented, under CHOLMOD/Doc/License.txt
 lic "$L/good.txt" "$L/accepted.txt" > /dev/null 2>&1

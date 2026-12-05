@@ -20,7 +20,9 @@
 # Fails when (MBDyn is GPL-2.0-only):
 #   - an archive belongs to no package and no local build, or a package has no licence text;
 #   - a linked component is only under GPL-3.0 or LGPL-3.0 (no version-2 option) without the GCC Runtime
-#     Library Exception, or under Apache-2.0, or a SuiteSparse section cannot be classified;
+#     Library Exception, or under Apache-2.0 or another licence known to conflict with GPL-2.0-only;
+#   - a licence is not on the list of known GPL-2.0-compatible licences (classify_one), or a SuiteSparse
+#     section cannot be classified: it needs a review;
 #   unless that exact component and licence are listed in licenses/accepted.txt (status and reason).
 #
 # Usage: scripts/collect-licenses.sh ARCHIVES MBDYN_SRC DEST SOURCES
@@ -78,26 +80,48 @@ fi
 problems=()
 accepted_used=()
 judge() { # component licence -> ok, or recorded as a problem / accepted exception
-    local comp=$1 lic=$2 key="$1|$2"
+    local comp=$1 lic=$2 key why
     case "$lic" in
-        bad:*) lic=${lic#bad:}; key="$comp|$lic"
+        bad:*|unknown:*)
+            why=; [ "${lic%%:*}" = unknown ] && why=" (not on the list of known licences: review it)"
+            lic=${lic#*:}; key="$comp|$lic"
             if [ -n "${ACC[$key]+x}" ]; then accepted_used+=("$comp ($lic) - ${ACC[$key]}")
-            else problems+=("$comp: $lic"); fi ;;
+            else problems+=("$comp: $lic$why"); fi ;;
     esac
 }
 
-# SPDX expression of a package (not SuiteSparse): every AND-term must be combinable with GPL-2.0-only
+# One SPDX licence (no AND/OR) -> ok, bad (known to conflict with GPL-2.0-only) or unknown. Only licences on
+# the list are passed; anything else needs a review (licenses/accepted.txt), so a new or unusual licence
+# can never slip through.
+classify_one() {
+    local l=$1
+    case "$l" in
+        *" WITH GCC-exception-"*) echo ok ;;                 # GCC runtime: GPL-3.0 with the runtime exception
+        GFDL-*) echo ok ;;                                   # documentation, not linked
+        GPL-2.0|GPL-2.0-only|GPL-2.0-or-later|GPL-2.0+) echo ok ;;
+        LGPL-2.0*|LGPL-2.1|LGPL-2.1-only|LGPL-2.1-or-later|LGPL-2.1+) echo ok ;;
+        BSD-2-Clause|BSD-3-Clause|BSD-3-clause|MIT|MIT-0|X11|ISC|Zlib|BSL-1.0|ZPL-2.0|ZPL-2.1) echo ok ;;
+        CC0-1.0|Unlicense|Public-Domain|LicenseRef-Public-Domain) echo ok ;;
+        Apache-*|GPL-3.0*|LGPL-3.0*|AGPL-*|SSPL-*|EPL-*|CDDL-*|MPL-1.*) echo bad ;;
+        *) echo unknown ;;
+    esac
+}
+
+# SPDX expression of a package (not SuiteSparse): every AND-term must be combinable with GPL-2.0-only; a
+# term "A OR B" is when one of its alternatives is. Prints one ok:/bad:/unknown: line per AND-term.
 classify_spdx() {
-    local term out=()
+    local term alt r best out=()
     while IFS= read -r term; do
-        term=$(sed 's/^ *//; s/ *$//; s/^spdx://' <<< "$term")
+        term=$(sed 's/^ *//; s/ *$//; s/^spdx://; s/^(//; s/)$//' <<< "$term")
         [ -n "$term" ] || continue
-        if grep -q 'GCC-exception' <<< "$term"; then out+=("ok:$term")
-        elif grep -q -E '(^|[^A-Za-z])GFDL' <<< "$term"; then out+=("ok:$term (documentation)")
-        elif grep -q -E 'Apache-2\.0' <<< "$term"; then out+=("bad:$term")
-        elif grep -q -E '(^|[^A-Za-z.])L?GPL-3\.0' <<< "$term" && ! grep -q -E 'L?GPL-2\.[01]' <<< "$term"; then
-            out+=("bad:$term")
-        else out+=("ok:$term"); fi
+        best=unknown
+        while IFS= read -r alt; do
+            alt=$(sed 's/^ *(* *//; s/ *)* *$//' <<< "$alt")
+            r=$(classify_one "$alt")
+            if [ "$r" = ok ]; then best=ok; break; fi
+            [ "$r" = bad ] && best=bad
+        done < <(sed 's/ OR /\n/g' <<< "$term")
+        out+=("$best:$term")
     done < <(sed 's/ AND /\n/g' <<< "$1")
     printf '%s\n' "${out[@]}"
 }
