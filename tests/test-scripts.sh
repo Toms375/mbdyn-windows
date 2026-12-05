@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-or-later
 #
-# test-scripts.sh - tests of scripts/mbdyn-build.sh and scripts/collect-dlls.sh against stub configure,
-# make and ldd. Needs only bash 4 or later: no MSYS2, no compiler, no MBDyn.
+# test-scripts.sh - tests of the bash scripts in scripts/ against stubs (configure, make, ldd, objdump,
+# pacman, gh). Needs only bash 4 or later: no MSYS2, no compiler, no MBDyn, no network.
 #
 # Usage: bash tests/test-scripts.sh        (exit 0 when every test passes)
 
@@ -473,6 +473,109 @@ expect "suitesparse: wrong SHA256 of the source" 1 'SHA256 of .* is [0-9a-f]{64}
     bash "$ROOT/scripts/build-suitesparse.sh" --work "$B/w2"
 expect "suitesparse: --jobs must be a number" 1 'must be a number' \
     bash "$ROOT/scripts/build-suitesparse.sh" --jobs x
+
+# --- draft-release.sh -------------------------------------------------------------------------------
+# stub gh: the releases in $GH_STATE/releases.tsv (tag TAB draft TAB title), the uploaded assets of a tag in
+# $GH_STATE/<tag>.assets, every change in $GH_STATE/log. FAKE_LOST: an asset whose upload is lost;
+# FAKE_CREATE_FAIL: "release create" fails like the HTTP 403 of a changed workflow.
+G="$T/gh"
+mkdir -p "$G/bin" "$G/files" "$G/bad"
+cat > "$G/bin/gh" <<'EOF'
+#!/usr/bin/env bash
+s=$GH_STATE
+[ "$1" = release ] || { echo "stub gh: unexpected $*" >&2; exit 2; }
+cmd=$2; tag=${3:-}; shift 3
+title=; draft=false; files=()
+while [ $# -gt 0 ]; do
+    case $1 in
+        --title) title=$2; shift 2 ;;
+        --repo|--target|--notes-file|--limit|--json|--jq) shift 2 ;;
+        --draft) draft=true; shift ;;
+        --prerelease|--yes) shift ;;
+        *) files+=("$1"); shift ;;
+    esac
+done
+case $cmd in
+    list) cat "$s/releases.tsv" ;;
+    delete)
+        echo "delete $tag" >> "$s/log"
+        awk -F '\t' -v t="$tag" '!d && $1 == t { d = 1; next } 1' "$s/releases.tsv" > "$s/r"
+        mv "$s/r" "$s/releases.tsv" ;;
+    create)
+        [ -z "${FAKE_CREATE_FAIL:-}" ] || { echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; }
+        printf '%s\t%s\t%s\n' "$tag" "$draft" "$title" >> "$s/releases.tsv"
+        printf '%s\n' "${files[@]}" | grep -v -x -F "${FAKE_LOST:-//none//}" > "$s/$tag.assets"
+        echo "create $tag" >> "$s/log"
+        echo "https://github.com/x/y/releases/tag/untagged-1" ;;
+    view) cat "$s/$tag.assets" ;;
+    edit)
+        awk -F '\t' -v OFS='\t' -v t="$tag" -v n="$title" '$1 == t && $2 == "true" { $3 = n } 1' \
+            "$s/releases.tsv" > "$s/r"
+        mv "$s/r" "$s/releases.tsv" ;;
+    *) echo "stub gh: unexpected release $cmd" >&2; exit 2 ;;
+esac
+EOF
+chmod +x "$G/bin/gh"
+for f in mbdyn.exe mbdyn-windows-x64-t.zip SuiteSparse-7.14.1.tar.gz; do echo "$f" > "$G/files/$f"; done
+echo "notes" > "$G/files/release-notes.md"
+(cd "$G/files" && sha256sum mbdyn.exe mbdyn-windows-x64-t.zip SuiteSparse-7.14.1.tar.gz > SHA256SUMS.txt)
+cp "$G/files"/* "$G/bad/"; echo "changed" > "$G/bad/mbdyn.exe"
+RT=mbdyn-abcdef12-20261205
+RM="MBDyn abcdef12 for Windows x64 (20261205)"
+RN="MBDyn abcdef12 for Windows x64 (20261205, nightly develop)"
+RMre='MBDyn abcdef12 for Windows x64 \(20261205\)'
+RNre='MBDyn abcdef12 for Windows x64 \(20261205, nightly develop\)'
+rel() { # rel NIGHTLY "releases before, one 'tag|draft|title' per line": draft-release.sh with the stub gh;
+        # prints the script's output, then the changes and the releases after it ('|' for TAB)
+    rm -rf "$G/s"; mkdir -p "$G/s"; : > "$G/s/log"; : > "$G/s/releases.tsv"
+    [ -z "$2" ] || printf '%s\n' "$2" | tr '|' '\t' > "$G/s/releases.tsv"
+    local code=0
+    PATH="$G/bin:$PATH" GH_STATE="$G/s" TAG=$RT KIND=prerelease NIGHTLY=$1 GITHUB_REPOSITORY=x/y \
+        GITHUB_SHA=0123abc GITHUB_STEP_SUMMARY='' bash "$ROOT/scripts/draft-release.sh" "${FILES:-$G/files}" ||
+        code=$?
+    echo "--- changes: $(tr '\n' ',' < "$G/s/log")"
+    echo "--- drafts of $RT: $(grep -c "^$RT	" "$G/s/releases.tsv")"
+    tr '\t' '|' < "$G/s/releases.tsv"
+    return $code
+}
+expect "release: by hand, new draft gets its title" 0 "^$RT\|true\|$RMre$" rel no ""
+expect "release: ... with every file" 0 "" \
+    diff "$G/s/$RT.assets" <(printf '%s\n' SHA256SUMS.txt SuiteSparse-7.14.1.tar.gz mbdyn-windows-x64-t.zip mbdyn.exe)
+expect "release: nightly, new draft titled nightly develop" 0 "^$RT\|true\|$RNre$" rel yes ""
+expect "release: no '(incomplete)' left on a complete draft" 1 "" grep -q incomplete "$G/s/releases.tsv"
+expect "release: nightly replaces a nightly draft of its tag" 0 "changes: delete $RT,create $RT,$" \
+    rel yes "$RT|true|$RN"
+expect "release: nightly leaves a draft started by hand" 0 "the nightly run leaves it" rel yes "$RT|true|$RM"
+expect "release: ... and creates and deletes nothing" 0 "changes: $" rel yes "$RT|true|$RM"
+expect "release: ... also an incomplete one" 0 "changes: $" rel yes "$RT|true|$RM (incomplete)"
+expect "release: by hand replaces a draft started by hand" 0 "drafts of $RT: 1$" rel no "$RT|true|$RM"
+expect "release: by hand replaces a nightly draft" 0 "^$RT\|true\|$RMre$" rel no "$RT|true|$RN"
+expect "release: by hand replaces two drafts of its tag" 0 "changes: delete $RT,delete $RT,create $RT,$" \
+    rel no "$RT|true|$RN
+$RT|true|$RM"
+expect "release: a published release is never touched" 1 "published already" rel no "$RT|false|$RM"
+expect "release: ... not by a nightly run either" 1 "changes: $" rel yes "$RT|false|$RN"
+OLDN="mbdyn-11111111-20261204|true|MBDyn 11111111 for Windows x64 (20261204, nightly develop)"
+OLDI="mbdyn-22222222-20261203|true|MBDyn 22222222 for Windows x64 (20261203, nightly develop) (incomplete)"
+OLDM="mbdyn-33333333-20261204|true|MBDyn 33333333 for Windows x64 (20261204)"
+OLDP="mbdyn-192cc159-20261203|false|MBDyn 192cc159 for Windows x64 (20261203)"
+expect "release: nightly removes the older nightly drafts" 0 \
+    "changes: create $RT,delete mbdyn-11111111-20261204,delete mbdyn-22222222-20261203,$" \
+    rel yes "$OLDN
+$OLDI
+$OLDM
+$OLDP"
+expect "release: ... keeps drafts by hand" 0 "^mbdyn-33333333-20261204\|true" rel yes "$OLDM"
+expect "release: ... keeps published releases" 0 "^mbdyn-192cc159-20261203\|false" rel yes "$OLDP"
+expect "release: by hand removes no other draft" 0 "changes: create $RT,$" rel no "$OLDN
+$OLDM"
+expect "release: a lost upload fails the run" 1 "lacks files" FAKE_LOST=SuiteSparse-7.14.1.tar.gz rel no ""
+expect "release: ... names the file" 1 "< SuiteSparse-7\.14\.1\.tar\.gz" FAKE_LOST=SuiteSparse-7.14.1.tar.gz rel no ""
+expect "release: ... removes the draft" 1 "changes: create $RT,delete $RT,$" \
+    FAKE_LOST=SuiteSparse-7.14.1.tar.gz rel no ""
+expect "release: creating fails (HTTP 403)" 1 "start the build again from the current branch" \
+    FAKE_CREATE_FAIL=1 rel no ""
+expect "release: files that differ from SHA256SUMS.txt" 1 "changes: $" FILES="$G/bad" rel no ""
 
 echo
 echo "$npass passed, $nfail failed"

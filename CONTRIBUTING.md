@@ -15,10 +15,11 @@ belongs upstream.
 
 1. Fork the repository and make a branch.
 2. Keep the change small and explain *why* in the commit message.
-3. Run the script tests, which need only bash (Git Bash on Windows is fine):
+3. Run the script tests. They need only bash (Git Bash on Windows is fine) and PowerShell:
 
    ```bash
    bash tests/test-scripts.sh
+   powershell -File tests/test-smoke.ps1      # or: pwsh -File tests/test-smoke.ps1
    ```
 
 4. Open a pull request. The workflow builds MBDyn, statically and dynamically, and runs every check on it;
@@ -27,8 +28,8 @@ belongs upstream.
 ### Conventions
 
 - Shell scripts: `bash` with `set -euo pipefail`; a script states at the top what it reads, what it writes
-  and when it fails. Every new check gets a test in `tests/test-scripts.sh`, including the case where it
-  must fail.
+  and when it fails. Every new check gets a test in `tests/test-scripts.sh` (or `tests/test-smoke.ps1` for
+  the smoke test), including the case where it must fail.
 - Every configure option is set explicitly in `scripts/mbdyn-build.sh`; nothing may be enabled because it
   happens to be installed.
 - Patches to the MBDyn source go into `patches/` as `NNNN-short-description.patch`, made with `git diff`

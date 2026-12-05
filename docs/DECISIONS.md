@@ -103,6 +103,9 @@ folder and Windows' folders, with each solver. It requires:
   asked for;
 - the pendulum length 1 m to 1e-6 m over the whole run, which is why the model sets `output precision: 16`
   (MBDyn's default of 6 digits is too coarse for that check);
+- every position to be a finite number: `nan` or `inf` fails the run. Every comparison with NaN is false,
+  so without this check a NaN would pass the length and agreement checks; the checks are also written as
+  "pass only if within tolerance";
 - all solvers to agree;
 - every left-out solver (`y12`) to be refused.
 
@@ -136,8 +139,12 @@ folder and Windows' folders, with each solver. It requires:
   like a normal release.
 - Every build ends as a **draft** release, made from exactly the exe the smoke test ran (`make-release.sh`
   checks it byte for byte). The job that creates it runs only when both builds and the static-versus-dynamic
-  comparison passed; it is the only job that creates or deletes releases. A maintainer publishes the draft
-  after running it on a clean Windows installation (Windows Sandbox).
+  comparison passed; it is the only job that creates or deletes releases (`scripts/draft-release.sh`,
+  tested against a stub `gh` in `tests/test-scripts.sh`). Only one release job runs at a time in the
+  repository, whatever started it (a job-level concurrency group): it reads the release list and then acts
+  on it, so two runs must not interleave. GitHub keeps one waiting job per group; a third run that arrives
+  meanwhile replaces the waiting one, which then shows as cancelled (start it again). A maintainer
+  publishes the draft after running it on a clean Windows installation (Windows Sandbox).
 - **A draft counts only when complete.** The release job creates it as "(incomplete)", checks that every
   file arrived, and only then gives it its title; a draft that lacks files is removed and the run fails.
   The nightly check ignores "(incomplete)" drafts and drafts without `mbdyn.exe` or `SHA256SUMS.txt`, so

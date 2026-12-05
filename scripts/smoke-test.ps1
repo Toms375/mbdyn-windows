@@ -13,6 +13,7 @@
       - MBDyn reports that the solver is not built in ("<Name> solver not available; requested at line");
       - MBDyn does not report the requested solver ("Creating scalar solver with <Name> linear solver");
       - there is no .mov file, or it does not reach the final time;
+      - a position of node 2 is not a finite number (nan, inf);
       - the distance from node 2 to the origin differs from 1 m by more than -Tol at any time;
       - the end position of node 2 differs from the reference solver by more than -Tol.
     The reference is the first solver in -Solvers that passed its own checks.
@@ -129,13 +130,25 @@ function Invoke-MBDyn([string]$arguments, [string]$stem) {
 }
 
 function Read-Node2([string]$movFile) {
-    # rows of node 2 in the .mov file: label, x, y, z, ... (positions in m)
+    # rows of node 2 in the .mov file: label, x, y, z, ... (positions in m). Throws on a position that is not
+    # a finite number ("nan", "-nan(ind)", "inf", ...): every comparison with NaN is false, so a NaN that got
+    # through would pass the length and agreement checks below.
     $rows = New-Object System.Collections.Generic.List[double[]]
+    $n = 0
     foreach ($line in [IO.File]::ReadLines($movFile)) {
+        $n++
         $f = $line.Trim() -split '\s+'
         if ($f.Count -ge 4 -and $f[0] -eq '2') {
-            $rows.Add([double[]]@([double]::Parse($f[1], $inv), [double]::Parse($f[2], $inv),
-                                  [double]::Parse($f[3], $inv)))
+            $xyz = New-Object double[] 3
+            for ($i = 0; $i -lt 3; $i++) {
+                $v = 0.0
+                if (-not [double]::TryParse($f[$i + 1], [Globalization.NumberStyles]::Float, $inv, [ref]$v) -or
+                        [double]::IsNaN($v) -or [double]::IsInfinity($v)) {
+                    throw "node 2 at line $n of the .mov file: '$($f[$i + 1])' is not a finite number"
+                }
+                $xyz[$i] = $v
+            }
+            $rows.Add($xyz)
         }
     }
     return ,$rows
@@ -188,8 +201,10 @@ foreach ($solver in $Solvers) {
     } elseif (-not (Test-Path -LiteralPath "$stem.mov")) {
         $r.Reason = "no .mov file"
     } else {
-        $rows = Read-Node2 "$stem.mov"
-        if ($rows.Count -ne $Steps + 1) {
+        try { $rows = Read-Node2 "$stem.mov" } catch { $rows = $null; $r.Reason = $_.Exception.Message }
+        if ($null -eq $rows) {
+            # Reason set by Read-Node2
+        } elseif ($rows.Count -ne $Steps + 1) {
             $r.Reason = "node 2 has $($rows.Count) rows in .mov, expected $($Steps + 1)"
         } else {
             $maxErr = 0.0
@@ -199,7 +214,7 @@ foreach ($solver in $Solvers) {
             }
             $r.MaxLengthError = $maxErr
             $r.End = $rows[$rows.Count - 1]
-            if ($maxErr -gt $Tol) {
+            if (-not ($maxErr -le $Tol)) {                  # written so that NaN fails as well
                 $r.Reason = "pendulum length off by {0:0.000e+00} m (tol {1:0.0e+00})" -f $maxErr, $Tol
             } else {
                 $r.Pass = $true
@@ -215,7 +230,7 @@ if ($ref) {
     foreach ($r in $results | Where-Object { $_.Pass -and $_ -ne $ref }) {
         $d = 0.0
         for ($i = 0; $i -lt 3; $i++) { $d = [math]::Max($d, [math]::Abs($r.End[$i] - $ref.End[$i])) }
-        if ($d -gt $Tol) {
+        if (-not ($d -le $Tol)) {                           # written so that NaN fails as well
             $r.Pass = $false
             $r.Reason = "end position differs from '{0}' by {1:0.000e+00} m (tol {2:0.0e+00})" -f `
                 $ref.Solver, $d, $Tol

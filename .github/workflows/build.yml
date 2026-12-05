@@ -130,7 +130,7 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
-      - name: mbdyn-build.sh and collect-dlls.sh against stubs
+      - name: Build, licence and release scripts against stubs
         run: bash tests/test-scripts.sh
       - name: smoke-test.ps1 parses
         shell: pwsh
@@ -139,6 +139,8 @@ jobs:
           $null = [System.Management.Automation.Language.Parser]::ParseFile(
               "$PWD/scripts/smoke-test.ps1", [ref]$null, [ref]$errors)
           if ($errors) { $errors | ForEach-Object { Write-Host $_.ToString() }; exit 1 }
+      - name: smoke-test.ps1 against a fake mbdyn (nan, inf, length, steps)
+        run: pwsh -NoProfile -File tests/test-smoke.ps1
 
   build:
     # Two builds of the same commit, patches and solver settings: dynamic (DLLs beside the exe, the
@@ -416,11 +418,18 @@ jobs:
     runs-on: ubuntu-latest
     permissions:
       contents: write
+    # One release job at a time in the whole repository, whatever started the run (the workflow-level group
+    # differs per event): it reads the release list and then acts on it. A waiting job is never cancelled by
+    # a running one; GitHub keeps one waiting job per group, so a third one replaces the waiting one.
+    concurrency:
+      group: release-${{ github.repository }}
+      cancel-in-progress: false
     env:
       TAG: ${{ needs.resolve.outputs.tag }}
       KIND: ${{ needs.resolve.outputs.kind }}
       NIGHTLY: ${{ needs.resolve.outputs.nightly }}
     steps:
+      - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: release-files-${{ needs.resolve.outputs.tag }}
@@ -428,71 +437,4 @@ jobs:
       - name: Create the draft release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cd release-out
-          sha256sum -c SHA256SUMS.txt                   # the files are those make-release.sh checked
-          # An earlier release with the same tag (same MBDyn commit, same UTC day). The API's "release by
-          # tag" does not return drafts, so look in the list. A published one is never touched. A nightly run
-          # replaces only a nightly draft; a draft of a build started by hand (perhaps being tested, perhaps
-          # still uploading) stays, and the nightly run stops: that commit is built already. A run started by
-          # hand replaces any draft of its tag.
-          same=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,isDraft,name \
-                     --jq ".[] | select(.tagName == \"$TAG\") | \"\(.isDraft)\t\(.name)\"")
-          while IFS=$'\t' read -r draft name; do
-              [ -n "$draft" ] || continue
-              if [ "$draft" = false ]; then
-                  echo "release $TAG is published already; not touching it" >&2; exit 1
-              fi
-              if [ "$NIGHTLY" = yes ] && [[ $name != *", nightly develop)"* ]]; then
-                  echo "::notice::a draft of $TAG started by hand exists ($name); the nightly run leaves it"
-                  exit 0
-              fi
-          done <<< "$same"
-          if [ -n "$same" ]; then
-              echo "a draft $TAG exists: replacing it"
-              gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
-          fi
-          flags=(--draft)
-          [ "$KIND" = prerelease ] && flags+=(--prerelease)
-          short=${TAG#mbdyn-}
-          title="MBDyn ${short%-*} for Windows x64 (${short#*-})"
-          [ "$NIGHTLY" = yes ] && title="MBDyn ${short%-*} for Windows x64 (${short#*-}, nightly develop)"
-          files=$(ls | grep -v '^release-notes\.md$')
-          # The release creates tag TAG at GITHUB_SHA. When .github/workflows on the default branch changed
-          # during this run, GitHub wants the "workflows" permission for that tag, which GITHUB_TOKEN never
-          # has: HTTP 403 "Resource not accessible by integration" (docs/DECISIONS.md, Releases).
-          # Created as "(incomplete)": only a draft whose every file arrived gets its real title, so the
-          # nightly check never takes an interrupted upload for a finished build.
-          # shellcheck disable=SC2086
-          url=$(gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" --target "$GITHUB_SHA" \
-                    --title "$title (incomplete)" --notes-file release-notes.md $files | tail -n 1) || {
-              echo "::error::creating the draft release failed. If the workflow files on the default branch" \
-                   "changed while this run was going (HTTP 403), start the build again from the current branch."
-              exit 1
-          }
-          got=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
-                    --jq '.assets[] | select(.state == "uploaded") | .name' | sort)
-          if [ "$(sort <<< "$files")" != "$got" ]; then
-              echo "::error::the draft release lacks files; removing it so that the next run builds again"
-              diff <(sort <<< "$files") <(echo "$got") || true
-              gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
-              exit 1
-          fi
-          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$title"
-          echo "draft release: $url"
-          # One unpublished nightly build is enough: a nightly run removes the older nightly drafts (title
-          # "..., nightly develop)", also "(incomplete)" ones); drafts of builds started by hand stay.
-          if [ "$NIGHTLY" = yes ]; then
-              gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,name,isDraft \
-                  --jq ".[] | select(.isDraft and .tagName != \"$TAG\"
-                                     and (.name | contains(\", nightly develop)\"))) | .tagName" |
-              while read -r old; do
-                  echo "removing the older nightly draft $old"
-                  gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes
-              done
-          fi
-          {
-              echo "### Draft release ($KIND): $url"
-              echo '```'; cat SHA256SUMS.txt; echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+        run: scripts/draft-release.sh release-out
