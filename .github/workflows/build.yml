@@ -7,9 +7,11 @@
 #   schedule           nightly: build MBDyn develop only when its commit has no release yet (prerelease).
 #   pull_request       build MBDyn_COMMIT, never release.
 #
-# The static build ends in a draft release (exe, zip, licences, sources), which a maintainer publishes after
-# testing. The workflow artifacts hold logs and lists only, never mbdyn.exe or the DLLs: those go out only
-# as release assets, together with their licence texts and sources.
+# The static build makes the release files (exe, zip, licences, sources); the job "release" turns them into
+# a draft release only when both builds and the static-versus-dynamic comparison passed. A maintainer
+# publishes the draft after testing. The log artifacts never hold mbdyn.exe or the DLLs; the release files
+# pass from the static build to the release job as one artifact, complete with licences and sources, kept
+# for one day.
 
 name: build
 
@@ -141,8 +143,6 @@ jobs:
         linkage: [dynamic, static]
     runs-on: windows-latest
     timeout-minutes: 240
-    permissions:
-      contents: write     # the static build creates the draft release
     defaults:
       run:
         shell: msys2 {0}
@@ -302,40 +302,15 @@ jobs:
           MBDYN_LOCAL_BUILD: ss-build/suitesparse.local
         run: scripts/make-release.sh "dist/$NAME/mbdyn.exe" "$BUILD" "$TAG" mbdyn-src release-out
 
-      - name: Draft release
+      - name: Release files for the release job
         if: matrix.linkage == 'static' && needs.resolve.outputs.kind != 'none'
-        shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          set -euo pipefail
-          cd release-out
-          # (the API's "release by tag" does not return drafts, so look in the list)
-          state=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,isDraft \
-                      --jq ".[] | select(.tagName == \"$TAG\") | .isDraft" | head -n 1)
-          case "${state:-none}" in
-              true)  echo "a draft $TAG exists: replacing it"
-                     gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes ;;
-              false) echo "release $TAG is published already; not touching it" >&2; exit 1 ;;
-          esac
-          flags=(--draft)
-          [ "$KIND" = prerelease ] && flags+=(--prerelease)
-          short=${TAG#mbdyn-}
-          # The release creates tag TAG at GITHUB_SHA. When .github/workflows on the default branch changed
-          # during this run, GitHub wants the "workflows" permission for that tag, which GITHUB_TOKEN never
-          # has: HTTP 403 "Resource not accessible by integration" (docs/DECISIONS.md, Releases).
-          url=$(gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" --target "$GITHUB_SHA" \
-              --title "MBDyn ${short%-*} for Windows x64 (${short#*-})" --notes-file release-notes.md \
-              $(ls | grep -v '^release-notes\.md$') | tail -n 1) || {
-              echo "::error::creating the draft release failed. If the workflow files on the default branch" \
-                   "changed while this run was going (HTTP 403), start the build again from the current branch."
-              exit 1
-          }
-          echo "draft release: $url"
-          {
-              echo "### Draft release ($KIND): $url"
-              echo '```'; cat SHA256SUMS.txt; echo '```'
-          } >> "$GITHUB_STEP_SUMMARY"
+        uses: actions/upload-artifact@v7
+        with:
+          name: release-files-${{ needs.resolve.outputs.tag }}
+          path: release-out/
+          retention-days: 1
+          compression-level: 0     # zip, tar.gz and tar.zst: compressed already
+          if-no-files-found: error
 
       - name: Summary
         if: always()
@@ -421,3 +396,50 @@ jobs:
               echo '```'; cat compare.txt; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit $status
+
+  release:
+    # Only after both builds and the comparison passed (a failed or skipped job before it skips this one).
+    # The only job that may write to the repository.
+    name: Draft release
+    needs: [resolve, build, compare]
+    if: needs.resolve.outputs.build == 'true' && needs.resolve.outputs.kind != 'none'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ needs.resolve.outputs.tag }}
+      KIND: ${{ needs.resolve.outputs.kind }}
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-files-${{ needs.resolve.outputs.tag }}
+          path: release-out
+      - name: Create the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          cd release-out
+          sha256sum -c SHA256SUMS.txt                   # the files are those make-release.sh checked
+          # (the API's "release by tag" does not return drafts, so look in the list)
+          state=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,isDraft                       --jq ".[] | select(.tagName == \"$TAG\") | .isDraft" | head -n 1)
+          case "${state:-none}" in
+              true)  echo "a draft $TAG exists: replacing it"
+                     gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes ;;
+              false) echo "release $TAG is published already; not touching it" >&2; exit 1 ;;
+          esac
+          flags=(--draft)
+          [ "$KIND" = prerelease ] && flags+=(--prerelease)
+          short=${TAG#mbdyn-}
+          # The release creates tag TAG at GITHUB_SHA. When .github/workflows on the default branch changed
+          # during this run, GitHub wants the "workflows" permission for that tag, which GITHUB_TOKEN never
+          # has: HTTP 403 "Resource not accessible by integration" (docs/DECISIONS.md, Releases).
+          url=$(gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" --target "$GITHUB_SHA"               --title "MBDyn ${short%-*} for Windows x64 (${short#*-})" --notes-file release-notes.md               $(ls | grep -v '^release-notes\.md$') | tail -n 1) || {
+              echo "::error::creating the draft release failed. If the workflow files on the default branch"                    "changed while this run was going (HTTP 403), start the build again from the current branch."
+              exit 1
+          }
+          echo "draft release: $url"
+          {
+              echo "### Draft release ($KIND): $url"
+              echo '```'; cat SHA256SUMS.txt; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
