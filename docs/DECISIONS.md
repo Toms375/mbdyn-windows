@@ -124,6 +124,12 @@ folder and Windows' folders, with each solver. It requires:
 
 ## Releases
 
+- **When a new normal release is made:** when the pinned MBDyn commit changes, or when the exe changes in
+  a way that matters to its users (a solver, a fix, a library update with a reason). A change to the
+  documentation or to the build scripts alone gets no release; it goes out with the next one.
+- **MBDyn `develop`:** the nightly check builds `develop` when its commit has no release or draft yet. The
+  result is a *prerelease* draft; a newer one replaces the older unpublished drafts, so at most one waits.
+  A maintainer publishes a prerelease only after testing it, like a normal release.
 - Every build ends as a **draft** release, made from exactly the exe the smoke test ran (`make-release.sh`
   checks it byte for byte). The job that creates it runs only when both builds and the static-versus-dynamic
   comparison passed, and it is the only job with write access to the repository. A maintainer publishes the
@@ -144,9 +150,9 @@ code page: spaces and accented letters work, Chinese or Japanese characters on a
 (MBDyn sees `??`). This comes from MBDyn's source (`char` paths), not from how it is built here. A UTF-8
 code page in the exe's manifest would probably lift it; that is not done yet.
 
-## Open
+## Notes and open points
 
-- The *Draft release* step replaces an earlier draft of the same tag by finding it in the release list.
-  Whether `GITHUB_TOKEN` sees drafts in that list is not confirmed; until it is, delete an old draft of the
-  same tag by hand before building that tag again.
+- GitHub lists draft releases only to a token that can write. The jobs that look at the release list
+  (`resolve`, `release`) therefore have `contents: write`; `resolve` creates nothing. Checked 05/12/2026: in
+  nightly mode `resolve` saw the existing `develop` draft and did not build again.
 - ccache, to shorten the build (about 25 minutes now).
