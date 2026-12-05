@@ -170,7 +170,9 @@ ver_of() { awk -v p="$1" '$1 == p { print $2 }' "$PACMAN_Q" 2>/dev/null; }
     echo
     echo "### Download"
     echo
-    echo "**\`mbdyn.exe\`** below: one file, no DLLs, no MSYS2. Run it in PowerShell or cmd:"
+    echo "**\`$NAME.zip\`** below (recommended): \`mbdyn.exe\` with its licence texts, the list of what is in it"
+    echo "and an example. \`mbdyn.exe\` is also below on its own: one file, no DLLs, no MSYS2; if you pass it on,"
+    echo "pass the zip's \`licenses/\` and \`THIRD-PARTY-NOTICES.txt\` with it. Run it in PowerShell or cmd:"
     echo
     echo '```powershell'
     echo '.\mbdyn.exe --version'
@@ -198,8 +200,8 @@ ver_of() { awk -v p="$1" '$1 == p { print $2 }' "$PACMAN_Q" 2>/dev/null; }
     echo
     echo "| File | Contents |"
     echo "|---|---|"
-    echo "| \`mbdyn.exe\` | the program |"
-    echo "| \`$NAME.zip\` | the same exe with README.txt, BUILD-INFO.txt, THIRD-PARTY-NOTICES.txt, licenses/ and an example |"
+    echo "| \`$NAME.zip\` | **recommended**: the exe with README.txt, BUILD-INFO.txt, THIRD-PARTY-NOTICES.txt, licenses/ and an example |"
+    echo "| \`mbdyn.exe\` | the same exe on its own |"
     echo "| \`mbdyn-source-$SHA.tar.gz\` | the MBDyn source that was built |"
     echo "| \`mbdyn-windows-build-$TAG.tar.gz\` | the build scripts and the patch applied to MBDyn |"
     echo "| \`*.src.tar.zst\`, \`third-party-sources.md\` | the sources of all third-party code in the exe |"

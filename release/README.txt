@@ -42,6 +42,9 @@ GOOD TO KNOW
     the release page before you run it:
       Get-FileHash -Algorithm SHA256 .\mbdyn.exe
   - Running many models at the same time: set OPENBLAS_NUM_THREADS=1 first.
+  - Folder names: spaces and accented letters are fine; characters outside your Windows code page (for
+    example Chinese or Japanese) are not: MBDyn cannot find its files there. Use another folder.
+  - If you pass mbdyn.exe on, pass licenses\ and THIRD-PARTY-NOTICES.txt with it.
 
 LICENCE
   MBDyn is free software under the GNU General Public License, version 2 only (licenses\MBDyn\).

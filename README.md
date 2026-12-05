@@ -13,7 +13,7 @@ published with its licences and the complete corresponding source.
 - **One file.** `mbdyn.exe` needs no DLLs beside it, no MSYS2 and no Cygwin: only DLLs that are part of
   Windows.
 - **Three sparse linear solvers.** UMFPACK, KLU and MBDyn's own `naive` solver, each checked on every build.
-- **Reproducible.** Every release names the exact MBDyn commit, the patch, the compiler and every library
+- **Traceable.** Every release names the exact MBDyn commit, the patch, the compiler and every library
   version, and carries the sources of all of them.
 
 ## Contents
@@ -29,11 +29,14 @@ published with its licences and the complete corresponding source.
 
 ## Download
 
-### [Download MBDyn for Windows (64-bit)](https://github.com/Toms375/mbdyn-windows/releases/latest/download/mbdyn.exe)
+### [Download MBDyn for Windows (64-bit)](https://github.com/Toms375/mbdyn-windows/releases/latest)
 
-Your browser puts `mbdyn.exe` in your Downloads folder; move it wherever you like, for example next to your
-model. All releases and their other files are on the [Releases](https://github.com/Toms375/mbdyn-windows/releases)
-page.
+On the release page, under **Assets**, take **`mbdyn-windows-x64-<tag>.zip`** (recommended): `mbdyn.exe`
+with its licence texts, the list of what is in it and an example. Unzip it wherever you like.
+
+Only the program, without the rest:
+[`mbdyn.exe`](https://github.com/Toms375/mbdyn-windows/releases/latest/download/mbdyn.exe). If you pass it on, pass the zip's `licenses/`
+folder and `THIRD-PARTY-NOTICES.txt` with it. Older releases are on the [Releases](https://github.com/Toms375/mbdyn-windows/releases) page.
 
 Windows SmartScreen may warn about a new, unsigned download ("Windows protected your PC"); whether it does
 depends on the file's reputation and your system's policy. Check that you have the published file by
@@ -43,7 +46,7 @@ comparing its SHA256 with the one on the release page (also in `SHA256SUMS.txt` 
 Get-FileHash -Algorithm SHA256 .\mbdyn.exe
 ```
 
-Each release also has a zip with the same `mbdyn.exe` plus `README.txt`, `BUILD-INFO.txt` (exactly how it was
+The zip holds the same `mbdyn.exe` (byte for byte) plus `README.txt`, `BUILD-INFO.txt` (exactly how it was
 built and tested), `THIRD-PARTY-NOTICES.txt`, the licence texts and an example model.
 
 ## Quick start
@@ -64,6 +67,10 @@ example, a pendulum on a revolute hinge:
 
 The input language is described in the MBDyn input manual, on [mbdyn.org](https://www.mbdyn.org/) under
 Documentation.
+
+**Folder names:** spaces and accented letters (`é`, `ü`) are fine. Characters outside your Windows code
+page, such as Chinese or Japanese, are not: MBDyn turns them into `??` and cannot find its files. Use a
+folder whose path has only letters of your own language, or plain ASCII.
 
 ## Linear solvers
 

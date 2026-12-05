@@ -110,10 +110,12 @@ folder and Windows' folders, with each solver. It requires:
 
 - **MBDyn** is GPL-2.0-only. The scripts in this repository are GPL-2.0-or-later, which is compatible.
 - **The licence check fails the build** instead of only reporting. It judges every component the linker
-  put in, from the linker map, by its own licence, not by its package. It fails on a component that is
-  only under GPL-3.0 or LGPL-3.0 (unless it carries the GCC Runtime Library Exception, as libgcc,
-  libstdc++, libgfortran and libgomp do), and on Apache-2.0 and other licences known to be incompatible
-  with GPL-2.0-only.
+  put in, from the linker map, by its own licence, not by its package. Only licences on a fixed list of
+  GPL-2.0-compatible ones pass on their own (GPL-2.0, LGPL-2.x, BSD, MIT, ISC, Zlib, ZPL, the GCC Runtime
+  Library Exception that libgcc, libstdc++, libgfortran and libgomp carry, ...; `classify_one` in
+  `scripts/collect-licenses.sh`). A licence known to conflict (GPL-3.0 or LGPL-3.0 only, Apache-2.0, ...)
+  fails; so does any licence not on the list, until it has been reviewed. An `A OR B` licence passes when
+  one of its choices does.
 - A point that needs a human decision goes into `licenses/accepted.txt`. While it is `PROPOSED`,
   `make-release.sh` marks the release draft-only. The file is empty: nothing needs a decision.
 - **Every release carries the corresponding source** as assets of the same release: the MBDyn source at
@@ -123,14 +125,22 @@ folder and Windows' folders, with each solver. It requires:
 ## Releases
 
 - Every build ends as a **draft** release, made from exactly the exe the smoke test ran (`make-release.sh`
-  checks it byte for byte). A maintainer publishes it after running it on a clean Windows installation
-  (Windows Sandbox).
+  checks it byte for byte). The job that creates it runs only when both builds and the static-versus-dynamic
+  comparison passed, and it is the only job with write access to the repository. A maintainer publishes the
+  draft after running it on a clean Windows installation (Windows Sandbox).
 - **Do not push a change to `.github/workflows/` while a release build runs.** Creating the release
   creates its tag at the commit of the run. When that commit's workflow files differ from those on the
   default branch, GitHub wants the `workflows` permission, which `GITHUB_TOKEN` never has: HTTP 403
   "Resource not accessible by integration". Start the build again from the current branch.
 - GitHub disables scheduled workflows in a public repository after 60 days without activity; the nightly
   check then stops until it is re-enabled in the Actions tab.
+
+## Known limitation: folder names
+
+MBDyn uses the narrow (ANSI) Windows file functions, so a path may hold only characters of the Windows
+code page: spaces and accented letters work, Chinese or Japanese characters on a Western system do not
+(MBDyn sees `??`). This comes from MBDyn's source (`char` paths), not from how it is built here. A UTF-8
+code page in the exe's manifest would probably lift it; that is not done yet.
 
 ## Open
 
