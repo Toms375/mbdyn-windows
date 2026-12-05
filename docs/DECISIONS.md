@@ -148,7 +148,8 @@ folder and Windows' folders, with each solver. It requires:
 MBDyn uses the narrow (ANSI) Windows file functions, so a path may hold only characters of the Windows
 code page: spaces and accented letters work, Chinese or Japanese characters on a Western system do not
 (MBDyn sees `??`). This comes from MBDyn's source (`char` paths), not from how it is built here. A UTF-8
-code page in the exe's manifest would probably lift it; that is not done yet.
+code page in the exe's manifest would probably lift it; that is not done yet
+([issue #1](https://github.com/Toms375/mbdyn-windows/issues/1)).
 
 ## Notes and open points
 
