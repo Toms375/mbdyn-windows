@@ -37,6 +37,9 @@ if ([Environment]::OSVersion.Platform -eq 'Win32NT') {
         'echo Creating scalar solver with Naive linear solver'
         'exit /b 0') -join "`r`n"))
 } else {
+    # smoke-test.ps1 builds the child's PATH from %SystemRoot%, which Linux does not have
+    $env:SystemRoot = Join-Path $work 'windows'
+    New-Item -ItemType Directory -Path $env:SystemRoot | Out-Null
     $fake = Join-Path $work 'mbdyn'
     [IO.File]::WriteAllText($fake, (@(
         '#!/bin/bash'
