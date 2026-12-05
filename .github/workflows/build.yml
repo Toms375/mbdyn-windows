@@ -45,6 +45,9 @@ jobs:
   resolve:
     name: Resolve MBDyn commit
     runs-on: ubuntu-latest
+    permissions:
+      contents: write     # only to see draft releases (GitHub lists drafts only to tokens that can write);
+                          # this job creates nothing
     outputs:
       sha: ${{ steps.rev.outputs.sha }}
       tag: ${{ steps.rev.outputs.tag }}
@@ -439,6 +442,14 @@ jobs:
               exit 1
           }
           echo "draft release: $url"
+          # One unpublished build of MBDyn develop is enough: remove the older prerelease drafts.
+          if [ "$KIND" = prerelease ]; then
+              gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,isDraft,isPrerelease                   --jq ".[] | select(.isDraft and .isPrerelease and .tagName != \"$TAG\") | .tagName" |
+              while read -r old; do
+                  echo "removing the older develop draft $old"
+                  gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes
+              done
+          fi
           {
               echo "### Draft release ($KIND): $url"
               echo '```'; cat SHA256SUMS.txt; echo '```'
