@@ -53,6 +53,7 @@ jobs:
       tag: ${{ steps.rev.outputs.tag }}
       kind: ${{ steps.rev.outputs.kind }}
       build: ${{ steps.rev.outputs.build }}
+      nightly: ${{ steps.rev.outputs.nightly }}
     steps:
       - id: rev
         env:
@@ -95,12 +96,17 @@ jobs:
           SHORT=${SHA:0:8}
           TAG="mbdyn-$SHORT-$(date -u +%Y%m%d)"
 
+          # Nightly: skip a commit that has a complete release or draft already. A draft whose upload was
+          # interrupted ("(incomplete)" in its title, or without mbdyn.exe / SHA256SUMS.txt) does not count.
           BUILD=true
           if [ "$NIGHTLY" = yes ]; then
-              if gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName --jq '.[].tagName' \
-                      | grep -q "^mbdyn-$SHORT-"; then
-                  BUILD=false
-              fi
+              have=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq "
+                  .[] | select((.tag_name | startswith(\"mbdyn-$SHORT-\"))
+                               and (.name | endswith(\"(incomplete)\") | not)
+                               and any(.assets[]; .name == \"mbdyn.exe\" and .state == \"uploaded\")
+                               and any(.assets[]; .name == \"SHA256SUMS.txt\" and .state == \"uploaded\"))
+                      | .tag_name")
+              if [ -n "$have" ]; then BUILD=false; echo "complete release(s) of $SHORT: $have"; fi
           fi
 
           echo "MBDyn: ref '$REF' = $SHA; tag $TAG; kind $KIND; build $BUILD"
@@ -109,6 +115,7 @@ jobs:
               echo "tag=$TAG"
               echo "kind=$KIND"
               echo "build=$BUILD"
+              echo "nightly=$NIGHTLY"
           } >> "$GITHUB_OUTPUT"
           {
               echo "### MBDyn commit"
@@ -412,6 +419,7 @@ jobs:
     env:
       TAG: ${{ needs.resolve.outputs.tag }}
       KIND: ${{ needs.resolve.outputs.kind }}
+      NIGHTLY: ${{ needs.resolve.outputs.nightly }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -425,7 +433,8 @@ jobs:
           cd release-out
           sha256sum -c SHA256SUMS.txt                   # the files are those make-release.sh checked
           # (the API's "release by tag" does not return drafts, so look in the list)
-          state=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,isDraft                       --jq ".[] | select(.tagName == \"$TAG\") | .isDraft" | head -n 1)
+          state=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,isDraft \
+                      --jq ".[] | select(.tagName == \"$TAG\") | .isDraft" | head -n 1)
           case "${state:-none}" in
               true)  echo "a draft $TAG exists: replacing it"
                      gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes ;;
@@ -434,19 +443,39 @@ jobs:
           flags=(--draft)
           [ "$KIND" = prerelease ] && flags+=(--prerelease)
           short=${TAG#mbdyn-}
+          title="MBDyn ${short%-*} for Windows x64 (${short#*-})"
+          [ "$NIGHTLY" = yes ] && title="MBDyn ${short%-*} for Windows x64 (${short#*-}, nightly develop)"
+          files=$(ls | grep -v '^release-notes\.md$')
           # The release creates tag TAG at GITHUB_SHA. When .github/workflows on the default branch changed
           # during this run, GitHub wants the "workflows" permission for that tag, which GITHUB_TOKEN never
           # has: HTTP 403 "Resource not accessible by integration" (docs/DECISIONS.md, Releases).
-          url=$(gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" --target "$GITHUB_SHA"               --title "MBDyn ${short%-*} for Windows x64 (${short#*-})" --notes-file release-notes.md               $(ls | grep -v '^release-notes\.md$') | tail -n 1) || {
-              echo "::error::creating the draft release failed. If the workflow files on the default branch"                    "changed while this run was going (HTTP 403), start the build again from the current branch."
+          # Created as "(incomplete)": only a draft whose every file arrived gets its real title, so the
+          # nightly check never takes an interrupted upload for a finished build.
+          # shellcheck disable=SC2086
+          url=$(gh release create "$TAG" --repo "$GITHUB_REPOSITORY" "${flags[@]}" --target "$GITHUB_SHA" \
+                    --title "$title (incomplete)" --notes-file release-notes.md $files | tail -n 1) || {
+              echo "::error::creating the draft release failed. If the workflow files on the default branch" \
+                   "changed while this run was going (HTTP 403), start the build again from the current branch."
               exit 1
           }
+          got=$(gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json assets \
+                    --jq '.assets[] | select(.state == "uploaded") | .name' | sort)
+          if [ "$(sort <<< "$files")" != "$got" ]; then
+              echo "::error::the draft release lacks files; removing it so that the next run builds again"
+              diff <(sort <<< "$files") <(echo "$got") || true
+              gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+              exit 1
+          fi
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --title "$title"
           echo "draft release: $url"
-          # One unpublished build of MBDyn develop is enough: remove the older prerelease drafts.
-          if [ "$KIND" = prerelease ]; then
-              gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,isDraft,isPrerelease                   --jq ".[] | select(.isDraft and .isPrerelease and .tagName != \"$TAG\") | .tagName" |
+          # One unpublished nightly build is enough: a nightly run removes the older nightly drafts (title
+          # "..., nightly develop)", also "(incomplete)" ones); drafts of builds started by hand stay.
+          if [ "$NIGHTLY" = yes ]; then
+              gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,name,isDraft \
+                  --jq ".[] | select(.isDraft and .tagName != \"$TAG\"
+                                     and (.name | contains(\", nightly develop)\"))) | .tagName" |
               while read -r old; do
-                  echo "removing the older develop draft $old"
+                  echo "removing the older nightly draft $old"
                   gh release delete "$old" --repo "$GITHUB_REPOSITORY" --yes
               done
           fi
