@@ -128,6 +128,8 @@ folder and Windows' folders, with each solver. It requires:
   checks it byte for byte). The job that creates it runs only when both builds and the static-versus-dynamic
   comparison passed, and it is the only job with write access to the repository. A maintainer publishes the
   draft after running it on a clean Windows installation (Windows Sandbox).
+- **Immutable releases** are on (repository setting, since 05/12/2026): once published, a release's assets
+  and tag cannot change. A fix is a new release; drafts stay editable until they are published.
 - **Do not push a change to `.github/workflows/` while a release build runs.** Creating the release
   creates its tag at the commit of the run. When that commit's workflow files differ from those on the
   default branch, GitHub wants the `workflows` permission, which `GITHUB_TOKEN` never has: HTTP 403
