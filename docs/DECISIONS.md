@@ -129,8 +129,10 @@ folder and Windows' folders, with each solver. It requires:
   documentation or to the build scripts alone gets no release; it goes out with the next one.
 - **MBDyn `develop`:** the nightly check builds `develop` when its commit has no complete release or draft
   yet. The result is a *prerelease* draft titled "..., nightly develop)"; a nightly run removes the older
-  unpublished nightly drafts, so at most one waits. Drafts of builds started by hand (another branch, tag
-  or commit) are never removed automatically. A maintainer publishes a prerelease only after testing it,
+  unpublished nightly drafts, so at most one waits. Drafts of builds started by hand are never removed by
+  a nightly run, not even one with the same tag (same MBDyn commit, same UTC day): the nightly run then
+  leaves it and stops, since that commit is built already. A run started by hand replaces any draft of
+  its own tag. A maintainer publishes a prerelease only after testing it,
   like a normal release.
 - Every build ends as a **draft** release, made from exactly the exe the smoke test ran (`make-release.sh`
   checks it byte for byte). The job that creates it runs only when both builds and the static-versus-dynamic

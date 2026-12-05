@@ -432,14 +432,27 @@ jobs:
           set -euo pipefail
           cd release-out
           sha256sum -c SHA256SUMS.txt                   # the files are those make-release.sh checked
-          # (the API's "release by tag" does not return drafts, so look in the list)
-          state=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,isDraft \
-                      --jq ".[] | select(.tagName == \"$TAG\") | .isDraft" | head -n 1)
-          case "${state:-none}" in
-              true)  echo "a draft $TAG exists: replacing it"
-                     gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes ;;
-              false) echo "release $TAG is published already; not touching it" >&2; exit 1 ;;
-          esac
+          # An earlier release with the same tag (same MBDyn commit, same UTC day). The API's "release by
+          # tag" does not return drafts, so look in the list. A published one is never touched. A nightly run
+          # replaces only a nightly draft; a draft of a build started by hand (perhaps being tested, perhaps
+          # still uploading) stays, and the nightly run stops: that commit is built already. A run started by
+          # hand replaces any draft of its tag.
+          same=$(gh release list --repo "$GITHUB_REPOSITORY" --limit 1000 --json tagName,isDraft,name \
+                     --jq ".[] | select(.tagName == \"$TAG\") | \"\(.isDraft)\t\(.name)\"")
+          while IFS=$'\t' read -r draft name; do
+              [ -n "$draft" ] || continue
+              if [ "$draft" = false ]; then
+                  echo "release $TAG is published already; not touching it" >&2; exit 1
+              fi
+              if [ "$NIGHTLY" = yes ] && [[ $name != *", nightly develop)"* ]]; then
+                  echo "::notice::a draft of $TAG started by hand exists ($name); the nightly run leaves it"
+                  exit 0
+              fi
+          done <<< "$same"
+          if [ -n "$same" ]; then
+              echo "a draft $TAG exists: replacing it"
+              gh release delete "$TAG" --repo "$GITHUB_REPOSITORY" --yes
+          fi
           flags=(--draft)
           [ "$KIND" = prerelease ] && flags+=(--prerelease)
           short=${TAG#mbdyn-}
