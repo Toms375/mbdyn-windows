@@ -477,7 +477,8 @@ expect "suitesparse: --jobs must be a number" 1 'must be a number' \
 # --- draft-release.sh -------------------------------------------------------------------------------
 # stub gh: the releases in $GH_STATE/releases.tsv (tag TAB draft TAB title), the uploaded assets of a tag in
 # $GH_STATE/<tag>.assets, every change in $GH_STATE/log. FAKE_LOST: an asset whose upload is lost;
-# FAKE_CREATE_FAIL: "release create" fails like the HTTP 403 of a changed workflow.
+# FAKE_CREATE_FAIL: "release create" fails like the HTTP 403 of a changed workflow; FAKE_PUBLISH_FAIL: so does
+# publishing ("release edit --draft=false").
 G="$T/gh"
 mkdir -p "$G/bin" "$G/files" "$G/bad"
 cat > "$G/bin/gh" <<'EOF'
@@ -485,13 +486,14 @@ cat > "$G/bin/gh" <<'EOF'
 s=$GH_STATE
 [ "$1" = release ] || { echo "stub gh: unexpected $*" >&2; exit 2; }
 cmd=$2; tag=${3:-}; shift 3
-title=; draft=false; files=()
+title=; draft=false; publish=no; files=()
 while [ $# -gt 0 ]; do
     case $1 in
         --title) title=$2; shift 2 ;;
         --repo|--target|--notes-file|--limit|--json|--jq) shift 2 ;;
         --draft) draft=true; shift ;;
-        --prerelease|--yes) shift ;;
+        --draft=false) publish=yes; shift ;;
+        --prerelease|--prerelease=false|--latest|--yes) shift ;;
         *) files+=("$1"); shift ;;
     esac
 done
@@ -509,6 +511,13 @@ case $cmd in
         echo "https://github.com/x/y/releases/tag/untagged-1" ;;
     view) cat "$s/$tag.assets" ;;
     edit)
+        if [ "$publish" = yes ]; then
+            [ -z "${FAKE_PUBLISH_FAIL:-}" ] || { echo "HTTP 403: Resource not accessible by integration" >&2; exit 1; }
+            awk -F '	' -v OFS='	' -v t="$tag" '$1 == t { $2 = "false" } 1' "$s/releases.tsv" > "$s/r"
+            mv "$s/r" "$s/releases.tsv"
+            echo "publish $tag" >> "$s/log"
+            exit 0
+        fi
         awk -F '\t' -v OFS='\t' -v t="$tag" -v n="$title" '$1 == t && $2 == "true" { $3 = n } 1' \
             "$s/releases.tsv" > "$s/r"
         mv "$s/r" "$s/releases.tsv" ;;
@@ -576,6 +585,13 @@ expect "release: ... removes the draft" 1 "changes: create $RT,delete $RT,$" \
 expect "release: creating fails (HTTP 403)" 1 "start the build again from the current branch" \
     FAKE_CREATE_FAIL=1 rel no ""
 expect "release: files that differ from SHA256SUMS.txt" 1 "changes: $" FILES="$G/bad" rel no ""
+expect "release: PUBLISH publishes the nightly build" 0 "^$RT\|false\|$RNre$" PUBLISH=yes rel yes ""
+expect "release: ... after the complete draft" 0 "changes: create $RT,publish $RT,$" PUBLISH=yes rel yes ""
+expect "release: ... then removes the older nightly drafts" 0     "changes: create $RT,publish $RT,delete mbdyn-11111111-20261204,$" PUBLISH=yes rel yes "$OLDN
+$OLDP"
+expect "release: ... not over a draft started by hand" 0 "changes: $" PUBLISH=yes rel yes "$RT|true|$RM"
+expect "release: publishing fails (HTTP 403)" 1 "the complete draft stays" PUBLISH=yes FAKE_PUBLISH_FAIL=1 rel yes ""
+expect "release: ... and the draft stays" 1 "^$RT\|true\|$RNre$" PUBLISH=yes FAKE_PUBLISH_FAIL=1 rel yes ""
 
 echo
 echo "$npass passed, $nfail failed"

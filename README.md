@@ -2,7 +2,7 @@
 
 [![build](https://github.com/Toms375/mbdyn-windows/actions/workflows/build.yml/badge.svg)](https://github.com/Toms375/mbdyn-windows/actions/workflows/build.yml)
 [![release](https://img.shields.io/github/v/release/Toms375/mbdyn-windows?label=release&sort=date)](https://github.com/Toms375/mbdyn-windows/releases/latest)
-[![MBDyn](https://img.shields.io/badge/MBDyn-192cc159-informational)](https://public.gitlab.polimi.it/DAER/mbdyn/-/commit/192cc159596389ff2d811df9a0c418055229578f)
+[![MBDyn](https://img.shields.io/badge/MBDyn-develop-informational)](https://public.gitlab.polimi.it/DAER/mbdyn/-/tree/develop)
 ![platform](https://img.shields.io/badge/platform-Windows%20x64-lightgrey)
 [![licence](https://img.shields.io/badge/licence-GPL--2.0-blue)](#licence)
 
@@ -118,23 +118,28 @@ Each build is checked before anything is published:
 | dynamic reference | the static exe and a dynamically linked build of the same source give different results |
 | licences | a component linked in has a licence that cannot be combined with GPL-2.0-only |
 | release files | the exe in the release is not, byte for byte, the exe that was tested |
+| workbench tests | a solver test of the FreeCAD MBDyn workbench fails with the new exe (the build stays a draft) |
 
 Building it yourself, and relinking it: [`docs/BUILDING.md`](docs/BUILDING.md). Why the build is made this
 way (what is left out, the licence rules): [`docs/DECISIONS.md`](docs/DECISIONS.md).
 
 ## Releases and versions
 
-| Release | What it is |
-|---|---|
-| normal release (*latest*) | the pinned MBDyn commit, [`192cc159`](https://public.gitlab.polimi.it/DAER/mbdyn/-/commit/192cc159596389ff2d811df9a0c418055229578f) |
-| prerelease | a build of MBDyn `develop`, made by the nightly check only when `develop` has a new commit |
+The *latest* release is the newest MBDyn `develop` that passed every check. Each night the workflow looks
+at MBDyn `develop`; when it has a commit without a published release, it builds it, runs the checks above
+and then the solver tests of the FreeCAD MBDyn workbench against the new `mbdyn.exe`. When all of them
+pass, the build is published at once as the latest release. When the workbench tests fail, the build stays
+a draft for the maintainer and the next night tries that commit again. A build started by hand (another
+commit, such as the earlier pinned one,
+[`192cc159`](https://public.gitlab.polimi.it/DAER/mbdyn/-/commit/192cc159596389ff2d811df9a0c418055229578f))
+always ends as a draft.
 
 Release tags read `mbdyn-<commit>-<yyyymmdd>`: the first eight characters of the MBDyn commit and the build
-date. Every build ends as a *draft* release; a maintainer publishes it after testing it on a clean Windows
-installation.
+date. Published releases are immutable: a release is never changed afterwards; a fix is a new release.
 
 A maintainer starts a build from the **Actions** tab, workflow *build*, **Run workflow**, with `mbdyn_ref`
-set to an MBDyn commit, tag or branch (empty: the pinned commit). GitHub disables scheduled workflows in a
+set to an MBDyn commit, tag or branch (empty: the pinned commit), or with *nightly* set to do what the
+nightly run does (build `develop` when needed, publish it when the tests pass). GitHub disables scheduled workflows in a
 public repository after 60 days without activity; the nightly check then stops until it is re-enabled in
 the Actions tab.
 
@@ -162,5 +167,5 @@ This is an independent build of the original MBDyn source, **not a release of th
 - Security issues: see [`SECURITY.md`](SECURITY.md).
 - Contributing: see [`CONTRIBUTING.md`](CONTRIBUTING.md).
 
-The FreeCAD MBDyn workbench will be able to fetch the latest release of this build; that coupling is a later
-step.
+The FreeCAD MBDyn workbench downloads the latest release of this build (Preferences > MBDyn > Download
+latest MBDyn).

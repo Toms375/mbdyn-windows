@@ -5,11 +5,13 @@ Why this build is made the way it is. The scripts and `.github/workflows/build.y
 
 ## MBDyn commit
 
-- The normal release builds the pinned commit **`192cc159596389ff2d811df9a0c418055229578f`** (MBDyn
-  `develop` of 09/10/2026, `MBDYN_COMMIT` in the workflow). "Latest release" is therefore always that
-  build.
-- The nightly check builds MBDyn `develop` only when its commit has no release yet, and publishes it as a
-  **prerelease**.
+- **"Latest release" follows MBDyn `develop`** (Tom, 07/12/2026: "I want everything automatic, not test
+  everything myself; the unit tests first, though"). The nightly check builds `develop` when its commit
+  has no published release yet and publishes it as the latest release when it passed every check of the
+  build and the solver tests of the workbench (job `workbench`, see Releases).
+- A run started by hand without `mbdyn_ref` builds the pinned commit
+  **`192cc159596389ff2d811df9a0c418055229578f`** (MBDyn `develop` of 09/10/2026, `MBDYN_COMMIT` in the
+  workflow), the first release; pull requests build it too.
 - The MBDyn GitLab refuses connections for minutes at a time, from the GitHub runners too. The workflow
   tries 20 times and caches the checkout per commit, so a commit is fetched once.
 
@@ -130,21 +132,29 @@ folder and Windows' folders, with each solver. It requires:
 - **When a new normal release is made:** when the pinned MBDyn commit changes, or when the exe changes in
   a way that matters to its users (a solver, a fix, a library update with a reason). A change to the
   documentation or to the build scripts alone gets no release; it goes out with the next one.
-- **MBDyn `develop`:** the nightly check builds `develop` when its commit has no complete release or draft
-  yet. The result is a *prerelease* draft titled "..., nightly develop)"; a nightly run removes the older
+- **MBDyn `develop`:** the nightly check builds `develop` when its commit has no published release and no
+  complete draft started by hand. The result is a draft titled "..., nightly develop)". When the job
+  `workbench` passed, the release job publishes it at once as the latest release (not a prerelease;
+  `PUBLISH=yes` in `draft-release.sh`). When it failed, the draft stays (a prerelease draft) and the run
+  fails, so the maintainer gets GitHub's mail; a nightly draft does not stop the next night from building
+  and testing that commit again (a fix to the workbench then publishes it). A nightly run removes the older
   unpublished nightly drafts, so at most one waits. Drafts of builds started by hand are never removed by
   a nightly run, not even one with the same tag (same MBDyn commit, same UTC day): the nightly run then
   leaves it and stops, since that commit is built already. A run started by hand replaces any draft of
-  its own tag. A maintainer publishes a prerelease only after testing it,
-  like a normal release.
+  its own tag. A build started by hand is never published by the workflow: a maintainer publishes it.
+- **The job `workbench`** checks out `Toms375/freecad-mbdyn` (`main`, a private repository) with a
+  read-only deploy key, the secret `FREECAD_MBDYN_DEPLOY_KEY` (pull requests from forks get no secrets),
+  and runs its `pytest` on a Windows runner with `MBDYN` set to the `mbdyn.exe` of the release files: the
+  core tests and every test that runs MBDyn; the FreeCAD tests skip (no FreeCAD on the runner). Without
+  the secret the job fails and nothing is published. Before 07/12/2026 a maintainer tested every build in
+  Windows Sandbox and published it by hand; for nightly builds this job replaces that.
 - Every build ends as a **draft** release, made from exactly the exe the smoke test ran (`make-release.sh`
   checks it byte for byte). The job that creates it runs only when both builds and the static-versus-dynamic
-  comparison passed; it is the only job that creates or deletes releases (`scripts/draft-release.sh`,
+  comparison passed; it is the only job that creates, publishes or deletes releases (`scripts/draft-release.sh`,
   tested against a stub `gh` in `tests/test-scripts.sh`). Only one release job runs at a time in the
   repository, whatever started it (a job-level concurrency group): it reads the release list and then acts
   on it, so two runs must not interleave. GitHub keeps one waiting job per group; a third run that arrives
-  meanwhile replaces the waiting one, which then shows as cancelled (start it again). A maintainer
-  publishes the draft after running it on a clean Windows installation (Windows Sandbox).
+  meanwhile replaces the waiting one, which then shows as cancelled (start it again).
 - **A draft counts only when complete.** The release job creates it as "(incomplete)", checks that every
   file arrived, and only then gives it its title; a draft that lacks files is removed and the run fails.
   The nightly check ignores "(incomplete)" drafts and drafts without `mbdyn.exe` or `SHA256SUMS.txt`, so

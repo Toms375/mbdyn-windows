@@ -4,14 +4,17 @@
 #
 #   workflow_dispatch  build mbdyn_ref (commit, tag or branch; empty: MBDYN_COMMIT). With "nightly" set it
 #                      behaves like the scheduled run (for testing that logic).
-#   schedule           nightly: build MBDyn develop only when its commit has no release yet (prerelease).
+#   schedule           nightly: build MBDyn develop when its commit has no published release yet; publish it
+#                      as the latest release when the workbench tests pass with it.
 #   pull_request       build MBDyn_COMMIT, never release.
 #
 # The static build makes the release files (exe, zip, licences, sources); the job "release" turns them into
-# a draft release only when both builds and the static-versus-dynamic comparison passed. A maintainer
-# publishes the draft after testing. The log artifacts never hold mbdyn.exe or the DLLs; the release files
-# pass from the static build to the release job as one artifact, complete with licences and sources, kept
-# for one day.
+# a draft release only when both builds and the static-versus-dynamic comparison passed. The job "workbench"
+# runs the solver tests of the FreeCAD workbench (Toms375/freecad-mbdyn, private: deploy key in the secret
+# FREECAD_MBDYN_DEPLOY_KEY) against that exe; a nightly build that passes them is published at once as the
+# latest release, otherwise its draft waits for a maintainer. A run started by hand always ends as a draft.
+# The log artifacts never hold mbdyn.exe or the DLLs; the release files pass from the static build to the
+# release job as one artifact, complete with licences and sources, kept for one day.
 
 name: build
 
@@ -96,12 +99,15 @@ jobs:
           SHORT=${SHA:0:8}
           TAG="mbdyn-$SHORT-$(date -u +%Y%m%d)"
 
-          # Nightly: skip a commit that has a complete release or draft already. A draft whose upload was
-          # interrupted ("(incomplete)" in its title, or without mbdyn.exe / SHA256SUMS.txt) does not count.
+          # Nightly: skip a commit that has a published release, or a complete draft started by hand (being
+          # tested). A nightly draft does not count: it is one whose workbench tests failed or whose publishing
+          # failed, so the next night builds and tests that commit again. A draft whose upload was interrupted
+          # ("(incomplete)" in its title, or without mbdyn.exe / SHA256SUMS.txt) does not count either.
           BUILD=true
           if [ "$NIGHTLY" = yes ]; then
               have=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq "
                   .[] | select((.tag_name | startswith(\"mbdyn-$SHORT-\"))
+                               and ((.draft | not) or (.name | contains(\", nightly develop)\") | not))
                                and (.name | endswith(\"(incomplete)\") | not)
                                and any(.assets[]; .name == \"mbdyn.exe\" and .state == \"uploaded\")
                                and any(.assets[]; .name == \"SHA256SUMS.txt\" and .state == \"uploaded\"))
@@ -122,7 +128,7 @@ jobs:
               echo "- ref: \`$REF\` = [\`$SHORT\`](${MBDYN_REPO%.git}/-/commit/$SHA)"
               echo "- tag: \`$TAG\`, kind: $KIND"
               if [ "$BUILD" = true ]; then echo "- build: yes"
-              else echo "- build: **no**, a release of \`$SHORT\` exists already"; fi
+              else echo "- build: **no**, a release (or a draft started by hand) of \`$SHORT\` exists already"; fi
           } >> "$GITHUB_STEP_SUMMARY"
 
   test-scripts:
@@ -307,7 +313,8 @@ jobs:
           exit $LASTEXITCODE
 
       # The release is made from exactly the exe the smoke test ran, by the static build. Licences and
-      # sources follow the linker map of this build. Always a draft: a maintainer publishes it.
+      # sources follow the linker map of this build. A draft first; the release job publishes it only for a
+      # nightly build that passed the workbench tests.
       - name: Release files (licences and sources from the linker map)
         if: matrix.linkage == 'static' && needs.resolve.outputs.kind != 'none'
         env:
@@ -409,12 +416,57 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit $status
 
-  release:
-    # Only after both builds and the comparison passed (a failed or skipped job before it skips this one).
-    # The only job that may write to the repository.
-    name: Draft release
-    needs: [resolve, build, compare]
+  workbench:
+    # The solver tests of the FreeCAD workbench (pytest; the FreeCAD tests skip without FreeCAD) against the
+    # exe of the release files, on Windows. They decide whether a nightly build is published.
+    name: Workbench tests against the new exe
+    needs: [resolve, build]
     if: needs.resolve.outputs.build == 'true' && needs.resolve.outputs.kind != 'none'
+    runs-on: windows-latest
+    timeout-minutes: 90
+    steps:
+      - name: Deploy key present
+        shell: bash
+        env:
+          KEY: ${{ secrets.FREECAD_MBDYN_DEPLOY_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "::error::secret FREECAD_MBDYN_DEPLOY_KEY is missing (read-only deploy key" \
+                                  "of Toms375/freecad-mbdyn); the build is not published"; exit 1; }
+      - uses: actions/download-artifact@v8
+        with:
+          name: release-files-${{ needs.resolve.outputs.tag }}
+          path: release-out
+      - uses: actions/checkout@v7
+        with:
+          repository: Toms375/freecad-mbdyn
+          ref: main
+          path: workbench
+          ssh-key: ${{ secrets.FREECAD_MBDYN_DEPLOY_KEY }}
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - run: python -m pip install numpy pytest
+      - name: pytest with MBDYN = the new mbdyn.exe
+        working-directory: workbench
+        shell: bash
+        run: |
+          echo "workbench $(git rev-parse --short HEAD), MBDyn ${{ needs.resolve.outputs.tag }}" | tee -a "$GITHUB_STEP_SUMMARY"
+          status=0   # the shell runs with -e and pipefail: catch the exit code, then write the summary
+          MBDYN="$GITHUB_WORKSPACE/release-out/mbdyn.exe" python -m pytest -p no:cacheprovider -q -rfE \
+              --basetemp="$RUNNER_TEMP/pt" > "$RUNNER_TEMP/pytest.txt" 2>&1 || status=$?
+          cat "$RUNNER_TEMP/pytest.txt"
+          { echo '```'; tail -n 30 "$RUNNER_TEMP/pytest.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          exit "$status"
+
+  release:
+    # Only after both builds and the comparison passed. Publishes only a nightly build whose workbench tests
+    # passed; a failed workbench job leaves a draft (and fails the run, so the maintainer hears of it).
+    # The only job that may write to the repository.
+    name: Release
+    needs: [resolve, build, compare, workbench]
+    if: >-
+      always() && needs.resolve.outputs.build == 'true' && needs.resolve.outputs.kind != 'none'
+      && needs.build.result == 'success' && needs.compare.result == 'success'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -428,13 +480,14 @@ jobs:
       TAG: ${{ needs.resolve.outputs.tag }}
       KIND: ${{ needs.resolve.outputs.kind }}
       NIGHTLY: ${{ needs.resolve.outputs.nightly }}
+      PUBLISH: ${{ needs.resolve.outputs.nightly == 'yes' && needs.workbench.result == 'success' && 'yes' || 'no' }}
     steps:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
           name: release-files-${{ needs.resolve.outputs.tag }}
           path: release-out
-      - name: Create the draft release
+      - name: Create the draft release (and publish a tested nightly build)
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/draft-release.sh release-out
