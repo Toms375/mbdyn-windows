@@ -5,8 +5,8 @@ Why this build is made the way it is. The scripts and `.github/workflows/build.y
 
 ## MBDyn commit
 
-- **"Latest release" follows MBDyn `develop`** (Tom, 07/12/2026: "I want everything automatic, not test
-  everything myself; the unit tests first, though"). The nightly check builds `develop` when its commit
+- **"Latest release" follows MBDyn `develop`** (maintainer's decision, 07/12/2026: automatic, with the
+  workbench tests as the gate). The nightly check builds `develop` when its commit
   has no published release yet and publishes it as the latest release when it passed every check of the
   build and the solver tests of the workbench (job `workbench`, see Releases).
 - A run started by hand without `mbdyn_ref` builds the pinned commit
@@ -146,7 +146,9 @@ folder and Windows' folders, with each solver. It requires:
   read-only deploy key, the secret `FREECAD_MBDYN_DEPLOY_KEY` (pull requests from forks get no secrets),
   and runs its `pytest` on a Windows runner with `MBDYN` set to the `mbdyn.exe` of the release files: the
   core tests and every test that runs MBDyn; the FreeCAD tests skip (no FreeCAD on the runner). Without
-  the secret the job fails and nothing is published. Before 07/12/2026 a maintainer tested every build in
+  the secret the job fails and nothing is published. The workbench stays private: the secret is never
+  shown, the key only reads that repository, and the public log and summary get the test counts only (no
+  test names, tracebacks or source lines; no artifacts of that job). Before 07/12/2026 a maintainer tested every build in
   Windows Sandbox and published it by hand; for nightly builds this job replaces that.
 - Every build ends as a **draft** release, made from exactly the exe the smoke test ran (`make-release.sh`
   checks it byte for byte). The job that creates it runs only when both builds and the static-versus-dynamic

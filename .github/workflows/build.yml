@@ -450,12 +450,17 @@ jobs:
         working-directory: workbench
         shell: bash
         run: |
-          echo "workbench $(git rev-parse --short HEAD), MBDyn ${{ needs.resolve.outputs.tag }}" | tee -a "$GITHUB_STEP_SUMMARY"
+          # The workbench is private and the logs of this repository are public: the log and the summary get
+          # the counts only (no test names, tracebacks or source lines); the details are in a run of the
+          # workbench's own tests.
           status=0   # the shell runs with -e and pipefail: catch the exit code, then write the summary
-          MBDYN="$GITHUB_WORKSPACE/release-out/mbdyn.exe" python -m pytest -p no:cacheprovider -q -rfE \
-              --basetemp="$RUNNER_TEMP/pt" > "$RUNNER_TEMP/pytest.txt" 2>&1 || status=$?
-          cat "$RUNNER_TEMP/pytest.txt"
-          { echo '```'; tail -n 30 "$RUNNER_TEMP/pytest.txt"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+          MBDYN="$GITHUB_WORKSPACE/release-out/mbdyn.exe" python -m pytest -p no:cacheprovider -p no:warnings \
+              --tb=no --basetemp="$RUNNER_TEMP/pt" > "$RUNNER_TEMP/pytest.txt" 2>&1 || status=$?
+          counts=$(grep -E '^(=+ )?[0-9]+ (passed|failed|errors?)\b.* in [0-9.]+s' "$RUNNER_TEMP/pytest.txt" |
+                   tail -n 1 | tr -d '=' | sed 's/^ *//; s/ *$//') || counts=
+          rm -rf "$RUNNER_TEMP/pytest.txt" "$RUNNER_TEMP/pt"
+          echo "workbench tests with ${{ needs.resolve.outputs.tag }}: ${counts:-no result} (exit $status)" |
+              tee -a "$GITHUB_STEP_SUMMARY"
           exit "$status"
 
   release:
