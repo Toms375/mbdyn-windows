@@ -443,7 +443,7 @@ jobs:
           path: workbench
           ssh-key: ${{ secrets.FREECAD_MBDYN_DEPLOY_KEY }}
           persist-credentials: false
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v6
         with: { python-version: "3.12" }
       - run: python -m pip install numpy pytest
       - name: pytest with MBDYN = the new mbdyn.exe
